@@ -858,6 +858,71 @@ def smooth_shade(mesh, angle: Number | None = None, facet_minarea: Number | None
     smooth = mesh.submesh(components, only_watertight=False, append=True)
     # store face indices from original mesh
     smooth.metadata["original_components"] = components
+
+    # Faces in `smooth` appear in component order and keep their
+    # original corner order, so we can recover the original face
+    # index of every smoothed face. A component may reconnect the
+    # two sides of a sharp crease through a distant smooth path
+    # (e.g. around the end of a fold): the shared vertices of that
+    # crease must still be split, as around the vertex itself the
+    # faces are only connected across the sharp edge. Find every
+    # smoothed vertex still shared by the faces of a sharp pair.
+    order = np.hstack(components).astype(np.int64)
+    sharp = mesh.face_adjacency[~angle_ok]
+    if len(sharp) > 0 and len(order) == len(smooth.faces):
+        # position of each original face in the smoothed mesh
+        inverse = np.zeros(len(order), dtype=np.int64)
+        inverse[order] = np.arange(len(order))
+        # for every sharp pair check its shared corners: corner
+        # slots of the first face whose vertex also occurs in the
+        # second face, and the matching slot in the second face
+        pair_faces = mesh.faces[sharp]
+        equal = pair_faces[:, 0, :, None] == pair_faces[:, 1, None, :]
+        shared = equal.any(axis=2)
+        match = equal.argmax(axis=2)
+        # the smoothed vertex at each corner of both faces
+        corner_a = smooth.faces[inverse[sharp[:, 0]]]
+        corner_b = smooth.faces[inverse[sharp[:, 1]]]
+        corner_b = corner_b[np.arange(len(sharp))[:, None], match]
+        # smoothed vertices merged despite a sharp edge
+        candidates = np.unique(corner_a[shared & (corner_a == corner_b)])
+
+        # split each candidate vertex into one vertex per group of
+        # incident faces connected around the vertex through
+        # smooth (below-threshold) edges only
+        smooth_pairs = mesh.face_adjacency[angle_ok]
+        new_faces = smooth.faces.copy()
+        extra_source = []
+        for vertex in candidates:
+            incident = np.nonzero((smooth.faces == vertex).any(axis=1))[0]
+            groups = connected_components(smooth_pairs, min_len=1, nodes=order[incident])
+            if len(groups) < 2:
+                continue
+            # the first group keeps the existing vertex
+            for group in groups[1:]:
+                rows = incident[np.isin(order[incident], group)]
+                changed = new_faces[rows]
+                changed[smooth.faces[rows] == vertex] = len(smooth.vertices) + len(
+                    extra_source
+                )
+                new_faces[rows] = changed
+                extra_source.append(vertex)
+        if len(extra_source) > 0:
+            # per-vertex visual data has to be duplicated along
+            # with the split vertices before geometry is replaced
+            uv = getattr(smooth.visual, "uv", None)
+            if uv is not None and len(uv) != len(smooth.vertices):
+                uv = None
+            colors = None
+            if getattr(smooth.visual, "kind", None) == "vertex":
+                colors = smooth.visual.vertex_colors
+            source = np.array(extra_source)
+            smooth.vertices = np.vstack([smooth.vertices, smooth.vertices[source]])
+            smooth.faces = new_faces
+            if uv is not None:
+                smooth.visual.uv = np.vstack([uv, uv[source]])
+            if colors is not None:
+                smooth.visual.vertex_colors = np.vstack([colors, colors[source]])
     # smoothed should have exactly the same number of faces
     if len(smooth.faces) != len(mesh.faces):
         log.warning("face count in smooth wrong!")
