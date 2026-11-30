@@ -58,6 +58,67 @@ def _read_mesh(mesh):
     return v_array, f_array
 
 
+def _resolve_model(archive):
+    """
+    Resolve the 3D model part of a 3MF archive.
+
+    Per the 3MF Core Specification the model part path is not required to be
+    ``3D/3dmodel.model``. Consumers should resolve the StartPart relationship
+    (``Type=".../3dmodel"``) from ``_rels/.rels``. We do that first and only
+    fall back to the conventional path when the relationships are missing or
+    do not declare a model part.
+
+    Parameters
+    ------------
+    archive : dict
+      Mapping of {name in archive : file-like} for a 3MF zip.
+
+    Returns
+    ------------
+    model : file-like
+      The resolved 3D model part.
+    """
+    # case-insensitive lookup of archive members by name
+    lowered = {k.lower(): v for k, v in archive.items()}
+
+    # the conventional default from the specification
+    default = "3d/3dmodel.model"
+
+    # try to resolve the StartPart relationship from `_rels/.rels`
+    rels = lowered.get("_rels/.rels")
+    if rels is not None:
+        try:
+            rels.seek(0)
+            _event, root = next(
+                etree.iterparse(
+                    rels,
+                    tag=("{*}Relationships"),
+                    events=("start",),
+                    **XML_PARSER_OPTIONS,
+                )
+            )
+            rels.seek(0)
+            for rel in root.iter("{*}Relationship"):
+                if rel.attrib.get("Type", "").endswith("/3dmodel"):
+                    target = rel.attrib.get("Target", "").lstrip("/")
+                    resolved = lowered.get(target.lower())
+                    if resolved is not None:
+                        resolved.seek(0)
+                        return resolved
+        except StopIteration:
+            pass
+        finally:
+            rels.seek(0)
+
+    # fall back to the conventional model path
+    model = lowered.get(default)
+    if model is None:
+        # last resort: any path containing the conventional suffix
+        model = next(v for k, v in lowered.items() if "3d/3dmodel.model" in k)
+    model.seek(0)
+    return model
+
+
 def load_3MF(file_obj, postprocess=True, **kwargs):
     """
     Load a 3MF formatted file into a Trimesh scene.
@@ -76,7 +137,7 @@ def load_3MF(file_obj, postprocess=True, **kwargs):
     # dict, {name in archive: BytesIo}
     archive = util.decompress(file_obj, file_type="zip")
     # get model with case-insensitive keys
-    model = next(iter(v for k, v in archive.items() if "3d/3dmodel.model" in k.lower()))
+    model = _resolve_model(archive)
 
     # read root attributes only from XML first
     _event, root = next(

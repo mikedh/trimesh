@@ -86,3 +86,57 @@ def test_roundtrip():
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     g.unittest.main()
+
+
+def test_nonstandard_model_path():
+    # a 3MF whose StartPart relationship in `_rels/.rels` points to a
+    # model path other than the conventional `3D/3dmodel.model`.
+    # See https://github.com/mikedh/trimesh/issues/2701
+    model_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xml:lang="en-US"
+ xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+ <resources>
+  <object id="1" type="model" name="box">
+   <mesh>
+    <vertices>
+     <vertex x="0" y="0" z="0"/>
+     <vertex x="1" y="0" z="0"/>
+     <vertex x="0" y="1" z="0"/>
+     <vertex x="0" y="0" z="1"/>
+    </vertices>
+    <triangles>
+     <triangle v1="0" v2="1" v3="2"/>
+     <triangle v1="0" v2="1" v3="3"/>
+     <triangle v1="1" v2="2" v3="3"/>
+     <triangle v1="2" v2="0" v3="3"/>
+    </triangles>
+   </mesh>
+  </object>
+ </resources>
+ <build>
+  <item objectid="1"/>
+ </build>
+</model>"""
+
+    rels_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+ <Relationship Id="rel0" Target="/3D/part.model"
+  Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>
+</Relationships>"""
+
+    content_types = """<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+ <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+ <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>
+</Types>"""
+
+    buf = __import__("io").BytesIO()
+    with __import__("zipfile").ZipFile(buf, "w") as z:
+        z.writestr("_rels/.rels", rels_xml)
+        z.writestr("[Content_Types].xml", content_types)
+        # the model lives at the non-conventional path
+        z.writestr("3D/part.model", model_xml)
+    buf.seek(0)
+
+    s = g.trimesh.load_scene(buf, file_type="3mf")
+    assert len(s.geometry) == 1
