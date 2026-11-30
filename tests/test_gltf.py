@@ -1382,6 +1382,34 @@ class GLTFTest(g.unittest.TestCase):
 
 
 @g.pytest.mark.parametrize(
+    "dtype, color, rgba",
+    [
+        (g.np.uint16, [65535, 14146, 0, 32768], [255, 55, 0, 128]),
+        (g.np.float32, [0.5, 0.25, 1.0], [128, 64, 255, 255]),
+        (g.np.uint8, [1, 2, 3], [1, 2, 3, 255]),
+    ],
+)
+def test_export_textured_vertex_colors(dtype, color, rgba):
+    mesh = g.trimesh.Trimesh(
+        vertices=g.np.eye(3),
+        faces=[[0, 1, 2]],
+        visual=g.trimesh.visual.TextureVisuals(
+            material=g.trimesh.visual.material.PBRMaterial()
+        ),
+    )
+    colors = g.np.tile(g.np.array(color, dtype=dtype), (3, 1))
+    colors.flags.writeable = False
+    mesh.visual.vertex_attributes["color"] = colors
+
+    output = mesh.export(file_type="glb")
+    scene = g.trimesh.load_scene(g.trimesh.util.wrap_as_stream(output), file_type="glb")
+    reloaded = next(iter(scene.geometry.values()))
+    assert g.np.array_equal(
+        reloaded.visual.vertex_attributes["color"], g.np.tile(rgba, (3, 1))
+    )
+
+
+@g.pytest.mark.parametrize(
     "values",
     [
         g.np.arange(8),
