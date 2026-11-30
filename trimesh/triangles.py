@@ -637,7 +637,7 @@ def closest_point(triangles, points):
 
     # the `d` values scale with length squared and `va, vb, vc` with
     # length to the fourth, so scale the tolerances by triangle size
-    scale = np.dot(ab * ab, ones) + np.dot(ac * ac, ones)
+    scale = np.maximum(np.dot(ab * ab, ones), np.dot(ac * ac, ones))
     tol_d = tol.zero * scale
     tol_v = tol.zero * scale**2
 
