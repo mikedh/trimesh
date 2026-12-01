@@ -211,10 +211,12 @@ class Trimesh(Geometry3D):
         if vertex_normals is not None:
             self.vertex_normals = vertex_normals
 
-        # trimkit's tinybvh is a much, much faster raytracer
-        # and every intersector shares the same `intersects_*` API
+        # trimkit is a much, much faster raytracer and every
+        # intersector shares the `intersects_*` API of `ray.parent`
         if use_embree and util.has_module("trimkit"):
-            self.ray = ray.tinybvh.RayMeshIntersector(self)
+            from .scene.queries import MeshRay
+
+            self.ray = MeshRay(self)
         elif ray.has_embree and use_embree:
             # embreex fallback: delete with its deprecation
             self.ray = ray.ray_pyembree.RayMeshIntersector(self)

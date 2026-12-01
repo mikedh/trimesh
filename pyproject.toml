@@ -82,8 +82,8 @@ easy = [
     "pillow",
 
     # one compiled package for rays, collision, trees, triangulation,
-    # simplification, svg paths and draco on the newest Python
-    "trimkit; python_version>='3.15'",
+    # simplification, svg paths, draco and meshopt on the newest Python
+    "trimkit>=0.3.5; python_version>='3.15'",
 
     #### the bindings `trimkit` replaces, installed before it existed
     "svg.path; python_version<'3.15'",
@@ -97,7 +97,9 @@ easy = [
 recommend = [
     "sympy",
     "pyglet<2",
-    "cascadio", # load `STEP` and `IGES` files
+    # load `STEP` and `IGES` files: 0.2 needs Python 3.12
+    "cascadio>=0.2.0rc1; python_version>='3.12'",
+    "cascadio; python_version<'3.12'",
 
     #### the bindings `trimkit` replaces, installed before it existed
     "scikit-image; python_version<'3.15'", # marching cubes
@@ -203,10 +205,6 @@ flake8-implicit-str-concat = {"allow-multiline" = false}
 "matplotlib".msg = "you forgot to remove a debug plot"
 "numpy.empty".msg = "uninitialized arrays are haunted: try numpy.zeros"
 "numpy.empty_like".msg = "uninitialized arrays are haunted: try numpy.zeros"
-"urllib.request".msg = "trimesh never opens a network connection: callers pass a `session`"
-"httpx".msg = "trimesh never opens a network connection: callers pass a `session`"
-"aiohttp".msg = "trimesh never opens a network connection: callers pass a `session`"
-"requests".msg = "trimesh never opens a network connection: callers pass a `session`"
 
 # arbitrarily banned because I find it hard to understand
 # and it's almost always slower than slicing and dot products

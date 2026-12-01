@@ -22,7 +22,13 @@ from ...scene.cameras import Camera
 from ...scene.transforms import DEFAULT_BASE_FRAME
 from ...typed import NDArray, Stream
 from ...util import triangle_strips_to_faces, unique_name
-from .extensions import handle_extensions, unregistered
+from .extensions import (
+    handle_extensions,
+    trimkit_draco_decode,
+    trimkit_meshopt_decode,
+    trimkit_meshopt_encode,
+    unregistered,
+)
 
 # magic numbers which have meaning in GLTF
 # most are uint32's of UTF-8 text
@@ -183,6 +189,7 @@ def export_glb(
     buffer_postprocessor=None,
     extension_webp=False,
     extension_draco=False,
+    extension_meshopt=False,
 ):
     """
     Export a scene as a binary GLTF (GLB) file.
@@ -203,6 +210,9 @@ def export_glb(
     extension_draco : bool
       Compress mesh data using Draco (KHR_draco_mesh_compression).
       Requires the `trimkit` or `DracoPy` package to be installed.
+    extension_meshopt : bool
+      Compress vertex and index data losslessly with meshopt
+      (EXT_meshopt_compression). Requires `trimkit` to be installed.
 
     Returns
     ----------
@@ -223,8 +233,12 @@ def export_glb(
         extension_draco=extension_draco,
     )
 
+    packed = {}
+    if extension_meshopt:
+        packed = trimkit_meshopt_encode(tree, buffer_items)
+
     # A bufferView is a slice of a file
-    views = _build_views(buffer_items)
+    views = _build_views(buffer_items, packed)
 
     # combine bytes into a single blob
     buffer_data = b"".join(buffer_items.values())
@@ -233,6 +247,14 @@ def export_glb(
     if len(buffer_data) > 0:
         tree["buffers"] = [{"byteLength": len(buffer_data)}]
         tree["bufferViews"] = views
+    if len(packed) > 0:
+        # what the compressed views decompress into, which has no data
+        tree["buffers"].append(
+            {
+                "byteLength": sum(e["count"] * e["byteStride"] for e in packed.values()),
+                "extensions": {"EXT_meshopt_compression": {"fallback": True}},
+            }
+        )
 
     # allow custom postprocessing
     if tree_postprocessor is not None:
@@ -336,8 +358,10 @@ def load_gltf(
         raise NotImplementedError(f"only GLTF 2 is supported not `{version}`")
 
     # use the URI and resolver to get data from file names
+    # a buffer with no `uri`, like a meshopt fallback, has no data
     buffers = [
-        _uri_to_bytes(uri=b["uri"], resolver=resolver) for b in tree.get("buffers", [])
+        _uri_to_bytes(uri=b.get("uri", "base64,"), resolver=resolver)
+        for b in tree.get("buffers", [])
     ]
 
     # turn the layout header and data into kwargs
@@ -1054,7 +1078,7 @@ def _append_mesh(
     tree["meshes"].append(current)
 
 
-def _build_views(buffer_items):
+def _build_views(buffer_items, packed=None):
     """
     Create views for buffers that are simply
     based on how many bytes they are long.
@@ -1063,6 +1087,9 @@ def _build_views(buffer_items):
     --------------
     buffer_items : IndexedDict
       Buffers to build views for
+    packed : None or dict
+      The values of `EXT_meshopt_compression` for every
+      compressed view, keyed by its index.
 
     Returns
     ----------
@@ -1079,6 +1106,19 @@ def _build_views(buffer_items):
         assert (current_pos % 4) == 0
         assert (len(current_item) % 4) == 0
         current_pos += len(current_item)
+
+    # a compressed view is read through its extension and
+    # decompresses into a second buffer that has no data
+    offset = 0
+    for index, extension in (packed or {}).items():
+        length = extension["count"] * extension["byteStride"]
+        views[index] = {
+            "buffer": 1,
+            "byteOffset": offset,
+            "byteLength": length,
+            "extensions": {"EXT_meshopt_compression": {**views[index], **extension}},
+        }
+        offset += length
     return views
 
 
@@ -1507,7 +1547,12 @@ def _read_buffers(
     if "bufferViews" in header:
         # split buffer data into buffer views
         views = [None] * len(header["bufferViews"])
+        # meshopt compressed views are read from their extension in one call
+        packed = trimkit_meshopt_decode(header["bufferViews"], buffers)
         for i, view in enumerate(header["bufferViews"]):
+            if i in packed:
+                views[i] = packed[i]
+                continue
             if "byteOffset" in view:
                 start = view["byteOffset"]
             else:
@@ -1582,6 +1627,18 @@ def _read_buffers(
                 if "sparse" not in a:
                     placeholders.add(index)
                 access[index] = np.zeros(count * per_count, dtype=dtype).reshape(shape)
+
+        if util.has_module("trimkit"):
+            # trimkit decodes every draco primitive of the file in one call
+            primitives = [p for m in header.get("meshes", []) for p in m["primitives"]]
+            try:
+                decoded = trimkit_draco_decode(primitives, views)
+            except Exception:
+                log.warning("failed to decode draco", exc_info=True)
+                decoded = {}
+            for index, value in decoded.items():
+                access[index] = value
+            placeholders.difference_update(decoded)
 
         # possibly load images and textures into material objects
         if skip_materials:

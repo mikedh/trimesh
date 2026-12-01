@@ -9,10 +9,10 @@ import numpy as np
 from .. import caching, grouping
 from ..constants import tol
 from ..typed import ArrayLike, NDArray
-from .ray_util import contains_points
+from .parent import RayParent
 
 
-class RayMeshIntersector:
+class RayMeshIntersector(RayParent):
     """
     An object to query a mesh for ray intersections.
     Precomputes a bounding volume hierarchy of the mesh's triangles.
@@ -82,110 +82,6 @@ class RayMeshIntersector:
             )
             return index_tri[unique], index_ray[unique], locations[unique]
         return index_tri, index_ray
-
-    def intersects_location(self, ray_origins, ray_directions, **kwargs):
-        """
-        Return unique cartesian locations where rays hit the mesh.
-        If you are counting the number of hits a ray had, this method
-        should be used as if only the triangle index is used on- edge hits
-        will be counted twice.
-
-        Parameters
-        ------------
-        ray_origins : (m, 3) float
-          Ray origin points
-        ray_directions : (m, 3) float
-          Ray direction vectors
-
-        Returns
-        ---------
-        locations : (n) sequence of (m,3) float
-          Intersection points
-        index_ray : (n,) int
-          Array of ray indexes
-        index_tri: (n,) int
-          Array of triangle (face) indexes
-        """
-        (index_tri, index_ray, locations) = self.intersects_id(
-            ray_origins=ray_origins,
-            ray_directions=ray_directions,
-            return_locations=True,
-            **kwargs,
-        )
-        return locations, index_ray, index_tri
-
-    def intersects_first(self, ray_origins, ray_directions, **kwargs):
-        """
-        Find the index of the first triangle a ray hits.
-
-
-        Parameters
-        ----------
-        ray_origins : (n, 3) float
-          Origins of rays
-        ray_directions : (n, 3) float
-          Direction (vector) of rays
-
-        Returns
-        ----------
-        triangle_index : (n,) int
-          Index of triangle ray hit, or -1 if not hit
-        """
-
-        (index_tri, index_ray) = self.intersects_id(
-            ray_origins=ray_origins,
-            ray_directions=ray_directions,
-            return_locations=False,
-            multiple_hits=False,
-            **kwargs,
-        )
-
-        # put the result into the form of "one triangle index per ray"
-        result = np.ones(len(ray_origins), dtype=np.int64) * -1
-        result[index_ray] = index_tri
-
-        return result
-
-    def intersects_any(self, ray_origins, ray_directions, **kwargs):
-        """
-        Find out if each ray hit any triangle on the mesh.
-
-        Parameters
-        ------------
-        ray_origins : (m, 3) float
-          Ray origin points
-        ray_directions : (m, 3) float
-          Ray direction vectors
-
-        Returns
-        ---------
-        hit : (m,) bool
-          Whether any ray hit any triangle on the mesh
-        """
-        _index_tri, index_ray = self.intersects_id(
-            ray_origins, ray_directions, multiple_hits=False
-        )
-        return np.bincount(index_ray, minlength=len(ray_origins)) > 0
-
-    def contains_points(self, points):
-        """
-        Check if a mesh contains a list of points, using ray tests.
-
-        If the point is on the surface of the mesh the behavior
-        is undefined.
-
-        Parameters
-        ------------
-        points : (n, 3) float
-          Points in space
-
-        Returns
-        ---------
-        contains : (n,) bool
-          Whether point is inside mesh or not
-        """
-
-        return contains_points(self, points)
 
 
 def ray_triangle_id(

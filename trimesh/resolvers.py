@@ -386,7 +386,7 @@ class WebResolver(Resolver):
         if session is None:
             # implicit session fallback: delete with its deprecation
             import warnings
-            from urllib.request import build_opener  # noqa: TID251
+            from urllib.request import build_opener
 
             warnings.warn(
                 "`WebResolver` without a `session` DEPRECATED FOR REMOVAL "

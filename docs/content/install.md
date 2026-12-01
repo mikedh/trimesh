@@ -84,7 +84,7 @@ Trimesh has a lot of soft-required upstream packages, and we try to make sure th
 |`embreex`| Bindings to Intel's Embree engine for fast ray/mesh intersection queries. | | `easy`|
 |`manifold3d`| A binding for the Manifold mesh boolean engine | | `recommend`|
 |`cascadio`| A binding for OpenCASCADE enabling `.STEP`/`.IGES` loading | | `recommend`|
-|`trimkit`| One compiled package for ray queries, collision, spatial trees, triangulation, simplification, convex decomposition and marching cubes, preferred wherever it is installed and installed by `easy` on Python 3.15 and newer. | `embreex`, `python-fcl`, `rtree`, `mapbox-earcut`, `fast-simplification`, `vhacdx`, `scikit-image` | `easy`|
+|`trimkit`| One compiled package for ray queries, collision, spatial trees, triangulation, simplification, convex decomposition, marching cubes, SVG path data and glTF draco and meshopt compression, preferred wherever it is installed and installed by `easy` on Python 3.15 and newer. | `embreex`, `python-fcl`, `rtree`, `mapbox-earcut`, `fast-simplification`, `vhacdx`, `scikit-image` | `easy`|
 
 ## Adding A Dependency
 

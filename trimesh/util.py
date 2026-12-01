@@ -2142,7 +2142,7 @@ def compress(
 def split_extension(file_name: str, special: Iterable[str] | None = None) -> str:
     """
     Find the file extension of a file name, including support for
-    special case multipart file extensions (like .tar.gz or .step.zst)
+    special case multipart file extensions (like .tar.gz)
 
     Parameters
     ------------
@@ -2150,7 +2150,7 @@ def split_extension(file_name: str, special: Iterable[str] | None = None) -> str
       File name
     special : list of str
       Multipart extensions
-      eg: ['tar.bz2', 'tar.gz', 'step.zst']
+      eg: ['tar.bz2', 'tar.gz']
 
     Returns
     ----------
@@ -2161,18 +2161,7 @@ def split_extension(file_name: str, special: Iterable[str] | None = None) -> str
     file_name = str(file_name)
 
     if special is None:
-        special = (
-            "tar.bz2",
-            "tar.gz",
-            "step.zstd",
-            "step.zst",
-            "stp.zstd",
-            "stp.zst",
-            "iges.zstd",
-            "iges.zst",
-            "igs.zstd",
-            "igs.zst",
-        )
+        special = ["tar.bz2", "tar.gz"]
     lower = file_name.lower()
     for end in special:
         end_lower = end.lower()

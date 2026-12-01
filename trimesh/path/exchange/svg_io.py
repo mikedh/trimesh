@@ -221,11 +221,12 @@ def transform_to_matrices(transform: str) -> NDArray[np.float64]:
 
 def segments_to_entities(
     segments: NDArray, vertices: NDArray, offset: int = 0, metadata=None
-) -> list:
+) -> tuple[list, NDArray]:
     """
     Entities for SVG path segments: a line continuing a line extends
-    it, and arcs on one circle that end where they began are one
-    closed circle.
+    it, arcs on one circle that end where they began are one closed
+    circle, the pieces of an arc are one arc, and a piece of an ellipse
+    is the circular arc through its start, middle and end.
 
     Parameters
     ------------
@@ -242,31 +243,51 @@ def segments_to_entities(
     ------------
     entities : list
       `Line`, `Bezier` and `Arc` entities.
+    vertices : (m, 2) float
+      The points the entities index, less `offset`: every conic's
+      control point replaced by the middle of its curve.
     """
     kinds, points = segments["kind"], segments["points"]
+    # a conic's middle is `(start + 2 * weight * control + end) / (2 + 2 * weight)`
+    conic = points[kinds == SvgKind.CONIC]
+    weight = segments["kind_data"][kinds == SvgKind.CONIC, :1]
+    vertices = vertices.copy()
+    vertices[conic[:, 1]] = (
+        vertices[conic[:, 0]]
+        + 2.0 * weight * vertices[conic[:, 1]]
+        + vertices[conic[:, 3]]
+    ) / (2.0 + 2.0 * weight)
+
     arcs = kinds == SvgKind.ARC
-    # an arc continuing an arc with the same center, radii and rotation
+    center = segments["kind_data"]
+    link = np.zeros(len(kinds), dtype=bool)
+    link[1:] = arcs[1:] & arcs[:-1] & (points[1:, 0] == points[:-1, 3])
+    # arcs continuing on about the same circle, from separate commands
     circle = np.column_stack(
-        (vertices[points[:, 1]], segments["radius"], segments["rotation"])
+        (center, np.linalg.norm(vertices[points[:, 0]] - center, axis=1))
     )
-    same = np.zeros(len(kinds), dtype=bool)
-    same[1:] = (
-        arcs[1:]
-        & arcs[:-1]
-        & (points[1:, 0] == points[:-1, 3])
-        & (np.abs(np.diff(circle, axis=0)).max(axis=1, initial=0.0) < 1e-3)
-    )
-    # every run of such arcs from its first to its last arc is one
-    # closed circle when its last arc ends where its first began
-    first = np.flatnonzero(arcs & ~same)
-    last = np.flatnonzero(arcs & ~np.append(same[1:], False))
+    near = link.copy()
+    near[1:] &= np.abs(np.diff(circle, axis=0)).max(axis=1, initial=0.0) < 1e-3
+    first = np.flatnonzero(arcs & ~near)
+    last = np.flatnonzero(arcs & ~np.append(near[1:], False))
+    # are one closed circle, its first arc, when they end where they began
     closed = (last > first) & np.isclose(
         vertices[points[last, 3]], vertices[points[first, 0]]
     ).all(axis=1)
-    # whether each segment is in a closed run, with no run as -1
-    closes = np.append(closed, False)[np.cumsum(arcs & ~same) - 1]
-    # a closed circle is its first arc alone
-    keep = ~(same & closes)
+    closes = arcs & np.append(closed, False)[np.cumsum(arcs & ~near) - 1]
+    # otherwise only the pieces trimkit cut one arc into, which share its
+    # center exactly, are stitched: from the first start, through the
+    # halfway point of the middle piece, to the last end
+    same = link.copy()
+    same[1:] &= (center[1:] == center[:-1]).all(axis=1)
+    same |= near & closes
+    first = np.flatnonzero(arcs & ~same)
+    last = np.flatnonzero(arcs & ~np.append(same[1:], False))
+    stitched = ~closes[first]
+    points = points.copy()
+    points[first[stitched], 1] = points[((first + last + 1) // 2)[stitched], 1]
+    points[first[stitched], 3] = points[last[stitched], 3]
+    keep = ~same
     kinds, points, closes = kinds[keep], points[keep] + offset, closes[keep]
 
     lines = kinds == SvgKind.LINE
@@ -281,7 +302,7 @@ def segments_to_entities(
     ]
     for index in np.flatnonzero(closes[starts]):
         entities[index].closed = True
-    return entities
+    return entities, vertices
 
 
 def entity_to_segments(entity, vertices: NDArray) -> tuple[NDArray, NDArray]:
@@ -316,7 +337,7 @@ def entity_to_segments(entity, vertices: NDArray) -> tuple[NDArray, NDArray]:
         else:
             span, end = info.span, three[2]
         count = int(np.ceil(span * 3.0 / (np.pi * 2.0)))
-        # every piece's start, halfway point and end, then the center
+        # every piece's start, halfway point and end
         start = three[0] - info.center
         angles = np.arctan2(start[1], start[0]) + direction * span * (
             np.arange(2 * count + 1) / (2 * count)
@@ -326,7 +347,7 @@ def entity_to_segments(entity, vertices: NDArray) -> tuple[NDArray, NDArray]:
         )
         # the entity's own endpoints exactly
         circle[0], circle[-1] = three[0], end
-        vertices = np.vstack((circle, info.center))
+        vertices = circle
         kind, chain = SvgKind.ARC, np.arange(2 * count + 1)
     elif type(entity).__name__ == "Bezier" and len(chain) in (3, 4):
         kind = {3: SvgKind.QUADRATIC, 4: SvgKind.CUBIC}[len(chain)]
@@ -344,11 +365,7 @@ def entity_to_segments(entity, vertices: NDArray) -> tuple[NDArray, NDArray]:
     segments["points"][:, SVG_COLUMNS[kind]] = chain[:-1].reshape((-1, width))
     segments["points"][:, 3] = chain[width::width]
     if kind == SvgKind.ARC:
-        segments["points"][:, 1] = len(vertices) - 1
-        segments["radius"] = info.radius
-        segments["angles"] = np.column_stack(
-            (angles[:-1:2], np.full(len(segments), direction * span / count))
-        )
+        segments["kind_data"] = info.center
     return vertices, segments
 
 
@@ -555,7 +572,7 @@ def _svg_path_convert(paths: Iterable, shapes: Iterable, force=None):
         metadata = _attrib_metadata(attrib=attrib)
         if svg_parse is not None:
             path_vertices, segments = svg_parse(path_string)
-            path_entities = segments_to_entities(
+            path_entities, path_vertices = segments_to_entities(
                 segments, path_vertices, counts[name], metadata
             )
         else:
@@ -757,11 +774,14 @@ def _entities_to_str(entities, vertices, name=None, digits=None, only_layers=Non
     """
     entities = [e for e in entities if only_layers is None or e.layer in only_layers]
     if svg_string is not None:
-        # trimkit writes every number exactly unless asked to round
+        # 17 significant digits round trips every double, so every
+        # number is written exactly unless we were asked to round
         exact = vertices
         if digits is not None:
             exact = np.round(vertices, int(digits))
-        path_strings = [svg_string(*entity_to_segments(e, exact)) for e in entities]
+        path_strings = [
+            svg_string(*entity_to_segments(e, exact), digits=17) for e in entities
+        ]
     else:
         # pre-trimkit export fallback: delete with its deprecation
         path_strings = entities_to_path_strings(entities, vertices, digits)
@@ -1006,12 +1026,14 @@ try:
         SvgKind.QUADRATIC: Bezier,
         SvgKind.CUBIC: Bezier,
         SvgKind.ARC: Arc,
+        SvgKind.CONIC: Arc,
     }
     SVG_COLUMNS = {
         SvgKind.LINE: [0],
         SvgKind.QUADRATIC: [0, 1],
         SvgKind.CUBIC: [0, 1, 2],
-        SvgKind.ARC: [0, 2],
+        SvgKind.ARC: [0, 1],
+        SvgKind.CONIC: [0, 1],
     }
 except ImportError:
     svg_parse = svg_string = None

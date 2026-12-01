@@ -20,24 +20,7 @@ def test_svg():
             # on export/import
             assert g.np.isclose(d.length, loaded.length, rtol=0.01)
 
-            # lines come back one for one and arcs sweep the same total
-            # angle, however many pieces the backend writes them in
-            lines, sweeps = [], []
-            for path in [d, loaded]:
-                names = [type(entity).__name__ for entity in path.entities]
-                lines.append(names.count("Line"))
-                sweeps.append(
-                    sum(
-                        entity.length(path.vertices) / entity.center(path.vertices).radius
-                        for entity in path.entities
-                        if type(entity).__name__ == "Arc"
-                    )
-                )
-            assert lines[0] == lines[1]
-            assert g.np.isclose(*sweeps)
-            if g.trimesh.path.exchange.svg_io.svg_string is None:
-                # the pre-trimkit writer exports one entity per entity
-                assert len(d.entities) == len(loaded.entities)
+            assert len(d.entities) == len(loaded.entities)
 
             path_str = g.trimesh.path.exchange.svg_io.export_svg(d, return_path=True)
             assert isinstance(path_str, str)
@@ -62,8 +45,9 @@ def test_svg_segments():
     for drawing in g.get_2D():
         for entity in drawing.entities:
             vertices, segments = svg_io.entity_to_segments(entity, drawing.vertices)
+            # 17 significant digits round trips every double
             parsed_vertices, parsed = svg_io.svg_parse(
-                svg_io.svg_string(vertices, segments)
+                svg_io.svg_string(vertices, segments, digits=17)
             )
             assert g.np.array_equal(parsed["kind"], segments["kind"])
             for kind, columns in written.items():
@@ -75,9 +59,9 @@ def test_svg_segments():
 
 
 def test_arc_pieces():
-    # arcs of every sweep in both directions export as pieces of at most
-    # 120 degrees that trace the original arc: every reloaded point on its
-    # circle and inside its sweep, with the same length
+    # arcs of every sweep in both directions export and load back as the
+    # one arc they are: every reloaded point on its circle and inside its
+    # sweep, with the same length
     if g.trimesh.path.exchange.svg_io.svg_string is None:
         return
     from trimesh.path.entities import Arc
@@ -103,18 +87,11 @@ def test_arc_pieces():
                 g.trimesh.util.wrap_as_stream(path.export(file_type="svg")),
                 file_type="svg",
             )
-            # a closed circle loads back as one closed arc
-            pieces = 1
-            if not closed:
-                pieces = g.np.ceil(sweep * 3.0 / (g.np.pi * 2.0) - g.tol.merge)
-            assert len(loaded.entities) == pieces
+            assert len(loaded.entities) == 1
             assert all(entity.closed == closed for entity in loaded.entities)
             assert g.np.isclose(loaded.length, path.length, rtol=1e-9)
             for entity in loaded.entities:
                 assert type(entity).__name__ == "Arc"
-                assert entity.center(loaded.vertices).span <= g.np.pi * 2.0 / 3.0 + (
-                    g.tol.merge
-                )
                 relative = entity.discrete(loaded.vertices) - center
                 assert g.np.allclose(
                     g.np.linalg.norm(relative, axis=1), radius, atol=g.tol.merge * radius
@@ -125,6 +102,39 @@ def test_arc_pieces():
                     g.np.pi * 2.0,
                 )
                 assert (swept <= sweep + g.tol.merge * 2.0).all()
+
+
+def test_circle_two_arcs():
+    # a circle as trimesh has always written it, two half turns to 13
+    # decimals, loads as one closed arc on that circle. A half turn only
+    # fixes its center to about the square root of those decimals.
+    template = (
+        "M {x:0.13f},{y:0.13f}a{r:0.13f},{r:0.13f},0,1,0,{d:0.13f},0"
+        + "a{r:0.13f},{r:0.13f},0,1,0,-{d:0.13f},0Z"
+    )
+    svg_io = g.trimesh.path.exchange.svg_io
+    random = g.np.random.default_rng(0)
+    for x, y, r in random.uniform(0.1, 100.0, (200, 3)):
+        path_string = template.format(x=x - r, y=y, r=r, d=r * 2.0)
+        path = g.trimesh.load_path(svg_io.svg_to_path(path_string=path_string))
+        arcs = [e for e in path.entities if type(e).__name__ == "Arc"]
+        assert len(arcs) == 1 and arcs[0].closed
+        info = arcs[0].center(path.vertices)
+        assert g.np.allclose([*info.center, info.radius], [x, y, r], atol=r * 1e-5)
+
+
+def test_elliptical_arc():
+    # a quarter of the ellipse `(x / 2)**2 + y**2 == 1` loads as circular
+    # arcs through points of it, from its start to its end
+    svg_io = g.trimesh.path.exchange.svg_io
+    path = g.trimesh.load_path(svg_io.svg_to_path(path_string="M 2 0 A 2 1 0 0 1 0 1"))
+    named = path.vertices[g.np.concatenate([e.points for e in path.entities])]
+    assert g.np.allclose(((named / [2.0, 1.0]) ** 2).sum(axis=1), 1.0)
+    assert g.np.array_equal(named[[0, -1]], [[2.0, 0.0], [0.0, 1.0]])
+    # three quarters of a unit circle in one command is one arc
+    path = g.trimesh.load_path(svg_io.svg_to_path(path_string="M 1 0 A 1 1 0 1 1 0 -1"))
+    assert len(path.entities) == 1
+    assert g.np.isclose(path.length, g.np.pi * 1.5)
 
 
 def test_layer():

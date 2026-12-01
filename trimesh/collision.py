@@ -1,14 +1,3 @@
-"""
-collision.py
---------------
-
-Mesh-mesh collision checks with `python-fcl`.
-
-.. deprecated::
-  `trimesh.collision` will be removed in May 2029: use `Scene.collision`
-  with `trimkit` installed, see `docs/content/upgrading.md`.
-"""
-
 import collections
 import warnings
 
@@ -199,7 +188,8 @@ class CollisionManager:
     A mesh-mesh collision manager.
 
     .. deprecated::
-      Removed in May 2029: use `Scene.collision` with `trimkit` installed.
+      `trimesh.collision` will be removed in May 2029: use `Scene.collision`
+      with `trimkit` installed, see `docs/content/upgrading.md`.
     """
 
     def __init__(self):
@@ -796,9 +786,6 @@ def mesh_to_convex(mesh):
 def scene_to_collision(scene):
     """
     Create collision objects from a trimesh.Scene object.
-
-    .. deprecated::
-      Removed in May 2029: use `Scene.collision` with `trimkit` installed.
 
     Parameters
     ------------

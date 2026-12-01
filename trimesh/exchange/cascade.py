@@ -8,15 +8,10 @@ from .gltf import load_glb
 
 _cascade_step_formats = ("stp", "step")
 _cascade_iges_formats = ("igs", "iges")
-_cascade_zstd_formats = (
-    "stp.zst",
-    "stp.zstd",
-    "step.zst",
-    "step.zstd",
-    "igs.zst",
-    "igs.zstd",
-    "iges.zst",
-    "iges.zstd",
+_cascade_zstd_formats = tuple(
+    f"{name}.{suffix}"
+    for name in _cascade_step_formats + _cascade_iges_formats
+    for suffix in ("zst", "zstd")
 )
 _cascade_formats = _cascade_step_formats + _cascade_iges_formats + _cascade_zstd_formats
 
@@ -115,7 +110,7 @@ def load_step(
     if hasattr(cascadio, "load"):
         glb = cascadio.load(data, **cascadio_kwargs)
     else:
-        # cascadio<0.2 fallback: delete with its deprecation
+        # cascadio.step_to_glb fallback: delete with its deprecation
         import os
         import tempfile
 

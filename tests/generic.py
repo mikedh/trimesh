@@ -142,7 +142,9 @@ def ray_engines():
     """
     engines = [(trimesh.ray.ray_triangle.RayMeshIntersector, 1e-9)]
     if trimesh.util.has_module("trimkit"):
-        engines.append((trimesh.ray.tinybvh.RayMeshIntersector, 1e-9))
+        from trimesh.scene.queries import MeshRay
+
+        engines.append((MeshRay, 1e-9))
     if trimesh.ray.has_embree:
         embree = trimesh.ray.ray_pyembree.RayMeshIntersector
         engines.append((embree, 1e-4))

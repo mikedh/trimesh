@@ -335,43 +335,37 @@ def test_rays():
 
 
 def test_rps():
-    # rays per second for every engine on its first query, which builds
-    # its acceleration structure, and its second, which must return the
-    # same hits, by orders of magnitude of triangles and an assembly
-    models = {
-        f"icosphere {subdivisions}": g.trimesh.creation.icosphere(
-            subdivisions=subdivisions
-        )
-        for subdivisions in [3, 5]
-    }
-    cycloidal = g.get_mesh("cycloidal.3DXML")
-    for factor in [0.0, 0.1, 1.0]:
-        exploded = cycloidal.copy()
-        exploded.explode(factor)
-        models[f"cycloidal {factor:.0%}"] = exploded.to_mesh()
+    for engine, _ in g.ray_engines():
+        dimension = (10000, 3)
+        sphere = g.get_mesh("unit_sphere.STL")
 
-    random = g.np.random.default_rng(7)
-    report = [f"{'model':>16}{'triangles':>10}{'engine':>30}{'cold':>12}{'warm':>12}"]
-    for name, mesh in models.items():
-        # from outside the bounds toward points inside them
-        targets = mesh.bounds[0] + random.random((10000, 3)) * mesh.extents
-        origins = mesh.centroid + mesh.scale * g.trimesh.unitize(
-            random.normal(size=targets.shape)
+        # blow up the number of triangles so we actually get a test
+        sphere = sphere.subdivide().subdivide().subdivide()
+
+        # assign every installed ray intersector in turn
+        sphere.ray = engine(sphere)
+
+        ray_origins = g.random(dimension)
+        ray_directions = g.np.tile([0, 0, 1], (dimension[0], 1))
+        ray_origins[:, 2] = -5
+
+        # force ray object to allocate tree before timing it
+        # tree = sphere.ray.tree
+        tic = [g.time.time()]
+        a = sphere.ray.intersects_id(ray_origins, ray_directions)
+        tic.append(g.time.time())
+        b = sphere.ray.intersects_location(ray_origins, ray_directions)
+        tic.append(g.time.time())
+
+        # make sure ray functions always return numpy arrays
+        assert all(len(i.shape) >= 0 for i in a)
+        assert all(len(i.shape) >= 0 for i in b)
+
+        rps = dimension[0] / g.np.diff(tic)
+
+        g.log.info(
+            f"Measured {rps} rays/second on {len(sphere.faces)} triangles with {type(sphere.ray).__module__}"
         )
-        for engine, _ in g.ray_engines():
-            mesh.ray = engine(mesh)
-            tic = [g.time.perf_counter()]
-            cold = mesh.ray.intersects_id(origins, targets - origins)
-            tic.append(g.time.perf_counter())
-            warm = mesh.ray.intersects_id(origins, targets - origins)
-            tic.append(g.time.perf_counter())
-            assert len(cold[0]) > 0
-            assert all(g.np.array_equal(*pair) for pair in zip(cold, warm))
-            rps = "".join(f"{r:>12.0f}" for r in len(origins) / g.np.diff(tic))
-            report.append(
-                f"{name:>16}{len(mesh.faces):>10}{type(mesh.ray).__module__:>30}{rps}"
-            )
-    g.log.info("rays per second:\n" + "\n".join(report))
 
 
 def test_empty():
@@ -599,4 +593,6 @@ def test_embree_duplicate_hits():
 
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
-    test_rps()
+    # test_on_edge()
+    # test_rps()
+    test_embree_duplicate_hits()

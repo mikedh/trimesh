@@ -54,6 +54,11 @@ def convex_decomposition(mesh, **kwargs) -> list[dict]:
             **{names[key]: value for key, value in kwargs.items()},
         )
         return [{"vertices": v, "faces": f} for v, f in hulls]
+    if util.has_module("trimkit") and not util.has_module("vhacdx"):
+        raise ImportError(
+            f"`trimkit` takes {sorted(names)}: `pip install vhacdx` "
+            + f"to pass {sorted(kwargs.keys() - names.keys())}"
+        )
 
     # vhacdx fallback: delete with its deprecation
     from vhacdx import compute_vhacd

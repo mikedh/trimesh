@@ -12,7 +12,7 @@ import sys
 import time
 from collections import defaultdict
 from dataclasses import asdict, dataclass
-from urllib.request import build_opener  # noqa: TID251 the corpus is fetched by design
+from urllib.request import build_opener
 
 import numpy as np
 from pyinstrument import Profiler

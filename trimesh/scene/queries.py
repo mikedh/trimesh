@@ -4,14 +4,16 @@ scene/queries.py
 
 `trimkit` queries against every node of a `Scene` where it currently
 is: `trimkit.RayScene` and `trimkit.CollisionScene` with the scene's
-instances passed in, and otherwise exactly trimkit's API.
+instances passed in, and otherwise exactly trimkit's API. `MeshRay`
+answers the `Trimesh.ray` queries of one mesh from the same `SceneRay`.
 """
 
 import numpy as np
 from trimkit import CollisionScene, RayScene
 
-from .. import util
-from ..typed import NDArray
+from .. import caching, util
+from ..ray.parent import RayParent
+from ..typed import ArrayLike, Integer, NDArray
 
 
 def trimkit_meshes(geometry: dict) -> list:
@@ -213,3 +215,101 @@ class SceneCollision(SceneInstances, CollisionScene):
           Rows of instance pairs, which `nodes` names.
         """
         return super().distances(*self.instances, **kwargs)
+
+
+class MeshRay(RayParent):
+    """
+    The `Trimesh.ray` queries of one mesh, answered by
+    the `SceneRay` of a scene that holds only that mesh.
+    """
+
+    def __init__(self, mesh):
+        """
+        Nothing is built until the first query.
+
+        Parameters
+        ----------
+        mesh : trimesh.Trimesh
+          Mesh to cast rays at.
+        """
+        self.mesh = mesh
+        self._cache = caching.Cache(id_function=self.mesh.__hash__)
+
+    @caching.cache_decorator
+    def scene(self):
+        """
+        The mesh alone in a scene.
+
+        Returns
+        ---------
+        scene : trimesh.Scene
+          Whose `ray` is rebuilt only when the mesh changes.
+        """
+        return self.mesh.scene()
+
+    def intersects_id(
+        self,
+        ray_origins: ArrayLike,
+        ray_directions: ArrayLike,
+        multiple_hits: bool = True,
+        max_hits: Integer | None = None,
+        return_locations: bool = False,
+    ):
+        """
+        Find the triangles hit by each ray, nearest first.
+
+        Parameters
+        ----------
+        ray_origins : (n, 3) float
+          Origins of rays
+        ray_directions : (n, 3) float
+          Direction (vector) of rays
+        multiple_hits : bool
+          Every hit along each ray, or only its first
+        max_hits : None or int
+          The most hits per ray, or every hit
+        return_locations : bool
+          Also return where each hit is
+
+        Returns
+        ---------
+        index_tri : (m,) int
+          Indexes of mesh.faces
+        index_ray : (m,) int
+          Indexes of ray
+        locations : (m, 3) float
+          Intersection points, only returned if `return_locations`
+        """
+        origins = np.asarray(ray_origins, dtype=np.float64)
+        directions = np.asarray(ray_directions, dtype=np.float64)
+        if not multiple_hits:
+            max_hits = 1
+        rays, _, faces, distances = self.scene.ray.intersect(
+            origins, directions, maximum_hits=max_hits
+        )
+        if not return_locations:
+            return faces, rays
+        # trimkit's distances are along the ray in world units
+        along = util.unitize(directions)[rays] * distances.reshape((-1, 1))
+        return faces, rays, origins[rays] + along
+
+    def intersects_any(self, ray_origins: ArrayLike, ray_directions: ArrayLike):
+        """
+        Check if each ray hits the surface.
+
+        Parameters
+        -----------
+        ray_origins : (n, 3) float
+          Origins of rays
+        ray_directions : (n, 3) float
+          Direction (vector) of rays
+
+        Returns
+        ----------
+        hit : (n,) bool
+          Did each ray hit the surface
+        """
+        return self.scene.ray.intersect_any(
+            np.asarray(ray_origins, dtype=np.float64),
+            np.asarray(ray_directions, dtype=np.float64),
+        )

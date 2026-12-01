@@ -22,6 +22,12 @@ def test_convex_decomposition():
                 if hull.extents.min() > 0.0:
                     assert hull.is_volume
                     assert hull.is_convex
+        if g.trimesh.util.has_module("trimkit") and not g.trimesh.util.has_module(
+            "vhacdx"
+        ):
+            # an option only `vhacdx` takes names it and how to get it
+            with g.pytest.raises(ImportError, match="pip install vhacdx.*shrinkWrap"):
+                mesh.convex_decomposition(shrinkWrap=False)
 
 
 if __name__ == "__main__":

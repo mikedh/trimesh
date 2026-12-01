@@ -323,7 +323,9 @@ def _load_compressed(file_obj, file_type=None, resolver=None, mixed=False, **kwa
         available = available_formats()
     else:
         # all types contained in ZIP archive
-        contains = {util.split_extension(n).lower() for n in resolver.keys()}
+        contains = {
+            util.split_extension(n, special=_MULTIPART).lower() for n in resolver.keys()
+        }
         # if there are no mesh formats available
         if contains.isdisjoint(mesh_formats()):
             available = path_formats()
@@ -333,7 +335,7 @@ def _load_compressed(file_obj, file_type=None, resolver=None, mixed=False, **kwa
     for file_name, file_obj in archive.items():
         try:
             # only load formats that we support
-            compressed_type = util.split_extension(file_name).lower()
+            compressed_type = util.split_extension(file_name, special=_MULTIPART).lower()
 
             # if file has metadata type include it
             if compressed_type in ("yaml", "yml"):
@@ -603,7 +605,7 @@ def _parse_file_args(
             # save the file name and path to metadata
             # if file_obj is a path that exists use extension as file_type
             if file_type is None:
-                file_type = util.split_extension(file_path)
+                file_type = util.split_extension(file_path, special=_MULTIPART)
             # actually open the file
             file_obj = open(file_path, "rb")
             # save that we opened it so we can cleanup later
@@ -619,7 +621,11 @@ def _parse_file_args(
 
                 # remove the url-safe encoding and query params
                 file_type = util.split_extension(
-                    urllib.parse.unquote(file_obj).split("?", 1)[0].split("/")[-1].strip()
+                    urllib.parse.unquote(file_obj)
+                    .split("?", 1)[0]
+                    .split("/")[-1]
+                    .strip(),
+                    special=_MULTIPART,
                 )
                 # create a web resolver to do the fetching and whatnot
                 resolver = resolvers.WebResolver(url=file_obj, session=session)
@@ -633,7 +639,7 @@ def _parse_file_args(
         # if someone has passed the whole filename as the file_type
         # use the file extension as the file_type
         path = os.path.abspath(os.path.expanduser(file_type))
-        file_type = util.split_extension(file_type)
+        file_type = util.split_extension(file_type, special=_MULTIPART)
         if os.path.exists(path):
             file_path = path
             if resolver is None:
@@ -683,6 +689,9 @@ mesh_loaders.update(_threedxml_loaders)
 mesh_loaders.update(_three_loaders)
 mesh_loaders.update(_xyz_loaders)
 mesh_loaders.update(_cascade_loaders)
+
+# every multipart extension with a loader, i.e. `tar.gz` and `step.zst`
+_MULTIPART = [k for k in (*mesh_loaders, *compressed_loaders) if "." in k]
 
 # collect loaders which return voxel types
 voxel_loaders = {}

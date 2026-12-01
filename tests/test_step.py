@@ -30,12 +30,15 @@ def test_split_extension_cad_zst():
         "step.zst": "step.zst",
         "iges.zstd": "iges.zstd",
     }
+    # the loaders pass every multipart extension that one of them takes
+    assert {"tar.gz", "tar.bz2"}.issubset(g.trimesh.exchange.load._MULTIPART)
+    special = [*{"tar.gz", "tar.bz2"}, *{c for c in cases.values() if "." in c}]
     for name, truth in cases.items():
-        assert g.trimesh.util.split_extension(name) == truth
+        assert g.trimesh.util.split_extension(name, special=special) == truth
 
 
 def test_legacy_step_to_glb():
-    # cascadio<0.2 fallback: delete with its deprecation
+    # cascadio.step_to_glb fallback: delete with its deprecation
     # a cascadio with only `step_to_glb` converts through temporary files
     from trimesh.exchange import cascade
 
