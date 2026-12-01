@@ -58,6 +58,50 @@ def _read_mesh(mesh):
     return v_array, f_array
 
 
+# relationship type of the 3D model part in `_rels/.rels`
+_MODEL_RELATIONSHIP = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
+
+
+def _root_model_path(archive):
+    """
+    Find the name of the root 3D model part in a 3MF archive.
+
+    The 3MF specification locates the model part with the
+    `3dmodel` relationship in `_rels/.rels` and doesn't require
+    it to be named `3D/3dmodel.model`, so check the relationship
+    first and only fall back to the conventional name.
+
+    Parameters
+    ------------
+    archive : dict
+      {name in archive : file-like}
+
+    Returns
+    ------------
+    name : str
+      Key of the root model part in `archive`.
+    """
+    # map lower case names to the actual keys
+    lower = {k.lower(): k for k in archive.keys()}
+
+    rels = lower.get("_rels/.rels")
+    if rels is not None:
+        archive[rels].seek(0)
+        for _, rel in etree.iterparse(
+            archive[rels],
+            tag=("{*}Relationship"),
+            events=("end",),
+            **XML_PARSER_OPTIONS,
+        ):
+            if rel.attrib.get("Type") == _MODEL_RELATIONSHIP:
+                key = lower.get(rel.attrib.get("Target", "").strip("/").lower())
+                if key is not None:
+                    return key
+
+    # fall back to the conventional name with case-insensitive keys
+    return next(k for k in archive.keys() if "3d/3dmodel.model" in k.lower())
+
+
 def load_3MF(file_obj, postprocess=True, **kwargs):
     """
     Load a 3MF formatted file into a Trimesh scene.
@@ -75,8 +119,8 @@ def load_3MF(file_obj, postprocess=True, **kwargs):
 
     # dict, {name in archive: BytesIo}
     archive = util.decompress(file_obj, file_type="zip")
-    # get model with case-insensitive keys
-    model = next(iter(v for k, v in archive.items() if "3d/3dmodel.model" in k.lower()))
+    # get the root model part from the package relationships
+    model = archive[_root_model_path(archive)]
 
     # read root attributes only from XML first
     _event, root = next(
