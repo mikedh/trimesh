@@ -1677,6 +1677,9 @@ def _read_buffers(
                             if len(colors) == len(kwargs["vertices"]):
                                 if visuals is None:
                                     # just pass to mesh as vertex color
+                                    accessor = header["accessors"][attr["COLOR_0"]]
+                                    if accessor.get("normalized") and colors.dtype.kind == "u" and colors.dtype.itemsize == 2:
+                                        colors = colors.astype(np.float64) / 65535
                                     kwargs["vertex_colors"] = colors.copy()
                                 else:
                                     # we ALSO have texture so save as vertex
@@ -1738,6 +1741,9 @@ def _read_buffers(
                             if len(colors) == len(kwargs["vertices"]):
                                 if visuals is None:
                                     # just pass to mesh as vertex color
+                                    accessor = header["accessors"][attr["COLOR_0"]]
+                                    if accessor.get("normalized") and colors.dtype.kind == "u" and colors.dtype.itemsize == 2:
+                                        colors = colors.astype(np.float64) / 65535
                                     kwargs["vertex_colors"] = colors.copy()
                                 else:
                                     # we ALSO have texture so save as vertex
