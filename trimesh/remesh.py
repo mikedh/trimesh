@@ -400,18 +400,22 @@ def subdivide_loop(vertices, faces, iterations=None):
         )
 
         # calculate even vertices for the boundary case
-        if edge_bound_mask.any():
-            # boundary vertices from boundary edges
-            vrt_bound_mask = np.zeros(len(vertices), dtype=bool)
-            vrt_bound_mask[np.unique(edges[unique][~edge_inter_mask])] = True
-            # one boundary vertex has two neighbor boundary vertices (set
-            # others as -1)
-            boundary_neighbors = neighbors[vrt_bound_mask]
-            boundary_neighbors[~vrt_bound_mask[neighbors[vrt_bound_mask]]] = -1
-
-            even[vrt_bound_mask] = (
-                vertices_[boundary_neighbors].sum(axis=1) / 8.0
-                + (3.0 / 4.0) * vertices[vrt_bound_mask]
+        if len(edge_bound) > 0:
+            # accumulate neighbor positions along boundary edges only
+            bound_edges = edges[edge_bound]
+            src = bound_edges.ravel()
+            dst_verts = vertices[bound_edges[:, ::-1].ravel()]
+            bound_count = np.bincount(src, minlength=len(vertices))
+            bound_mask = bound_count > 0
+            bound_sum = np.column_stack(
+                [
+                    np.bincount(src, weights=dst_verts[:, d], minlength=len(vertices))
+                    for d in range(vertices.shape[1])
+                ]
+            )
+            even[bound_mask] = (
+                0.25 * bound_sum[bound_mask] / bound_count[bound_mask, None]
+                + 0.75 * vertices[bound_mask]
             )
 
         # the new faces with odd vertices
