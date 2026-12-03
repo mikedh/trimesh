@@ -418,6 +418,29 @@ class GLTFTest(g.unittest.TestCase):
         assert len(a.geometry["Cube"].faces) == 12
         assert not hasattr(a.geometry["Cube"].visual, "material")
 
+    def test_merge_primitives_uv(self):
+        # all three cube primitives have UV, the merged mesh
+        # should keep the UV at every face corner
+        split = g.get_mesh("rgb_cube_with_primitives.gltf").geometry
+        merged = g.get_mesh(
+            "rgb_cube_with_primitives.gltf", merge_primitives=True
+        ).geometry["Cube"]
+        truth = g.np.vstack(
+            [split[n].visual.uv[split[n].faces] for n in ("Cube", "Cube_1", "Cube_2")]
+        )
+        assert merged.visual.uv is not None
+        assert g.np.array_equal(merged.visual.uv[merged.faces], truth)
+
+        # only the first of three truck primitives has UV
+        split = g.get_mesh("CesiumMilkTruck.glb").geometry["Cesium_Milk_Truck"]
+        merged = g.get_mesh("CesiumMilkTruck.glb", merge_primitives=True).geometry[
+            "Cesium_Milk_Truck"
+        ]
+        uv = merged.visual.uv
+        assert uv is not None and uv.shape == (len(merged.vertices), 2)
+        first = g.np.asarray(merged.visual.face_materials) == 0
+        assert g.np.array_equal(uv[merged.faces[first]], split.visual.uv[split.faces])
+
     def _primitives_glb(self, primitives):
         # build a GLB with one mesh of the given primitives over shared
         # accessors: 0 vertices, 1 and 2 triangles, 3 and 4 lines
