@@ -1834,7 +1834,20 @@ def _read_buffers(
                 face_materials = []
                 for i, p in enumerate(current):
                     face_materials += [i] * len(p["faces"])
+                uv = None
+                if any(p["visual"].uv is not None for p in current):
+                    # primitives without UV get the same 0.5 placeholder
+                    # as `visual.objects.concatenate`
+                    uv = np.vstack(
+                        [
+                            np.full((len(p["vertices"]), 2), 0.5)
+                            if p["visual"].uv is None
+                            else p["visual"].uv
+                            for p in current
+                        ]
+                    )
                 merged["visual"] = visual.texture.TextureVisuals(
+                    uv=uv,
                     material=visual.material.MultiMaterial(materials=materials),
                     face_materials=face_materials,
                 )
