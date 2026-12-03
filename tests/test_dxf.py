@@ -239,6 +239,29 @@ class DXFTest(g.unittest.TestCase):
         assert g.np.allclose(path.vertices, [[10, 0], [10, 2]])
 
 
+@g.pytest.mark.parametrize(
+    ("radius", "start", "end", "arc_length"),
+    [(0, 0, 90, 0), (1, 0, 0, 0), (1, 270, 0, g.np.pi / 2)],
+)
+def test_zero_length_arc(monkeypatch, radius, start, end, arc_length):
+    # generic enables strict path assertions. Use the normal DXF loader behavior.
+    monkeypatch.setattr(g.tol_path, "strict", False)
+    drawing = "0 SECTION 2 ENTITIES 0 LINE 8 0 10 0 20 0 11 2 21 0 "
+    drawing += f"0 ARC 8 0 10 5 20 5 40 {radius} 50 {start} 51 {end} 0 ENDSEC 0 EOF"
+    path = g.trimesh.load(g.io_wrap(drawing.replace(" ", "\n")), file_type="dxf")
+    assert len(path.entities) == (2 if arc_length else 1)
+    assert g.np.isclose(path.length, 2 + arc_length)
+
+    glb = g.trimesh.Scene(path).export(file_type="glb")
+    scene = g.trimesh.load_scene(g.io_wrap(glb), file_type="glb", process=False)
+    (lines,) = scene.geometry.values()
+    # GL_LINES stores independent pairs of endpoints.
+    segments = lines.vertices.reshape((-1, 2, 3))
+    assert g.np.allclose(segments[0], [[0, 0, 0], [2, 0, 0]])
+    lengths = g.np.linalg.norm(segments[:, 1] - segments[:, 0], axis=1)
+    assert g.np.isclose(lengths.sum(), 2 + arc_length, rtol=0.002)
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     g.unittest.main()
