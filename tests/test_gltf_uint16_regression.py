@@ -3,6 +3,7 @@ def test_normalized_uint16_color(tmp_path):
     import json
 
     import numpy as np
+
     import trimesh
 
     # One triangle with COLOR_0 as normalized UNSIGNED_SHORT (Blender's default export).
