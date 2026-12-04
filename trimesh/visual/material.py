@@ -719,11 +719,24 @@ class PBRMaterial(Material):
         hash : int
           Hash of image and parameters
         """
-        return hash(
-            b"".join(
-                np.asanyarray(v).tobytes() for v in self._data.values() if v is not None
+        fields = []
+        for key, value in sorted(self._data.items()):
+            # Indexed colors and color-key transparency live outside the pixel array.
+            if hasattr(value, "mode") and (
+                value.mode in {"P", "PA"} or "transparency" in value.info
+            ):
+                value = value.convert("RGBA")
+            array = np.asarray(value)
+            fields.append(
+                (
+                    key,
+                    getattr(value, "mode", None),
+                    array.shape,
+                    array.dtype.str,
+                    hash(array.tobytes()),
+                )
             )
-        )
+        return hash(tuple(fields))
 
 
 def empty_material(color: NDArray[np.uint8] | None = None) -> SimpleMaterial:
