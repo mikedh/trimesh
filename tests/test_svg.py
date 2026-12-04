@@ -80,6 +80,10 @@ def test_trans():
     a = tf(" translate(1.1    1.2   )       ")
     assert len(a) == 1
     assert g.np.allclose(a[0], [[1, 0, 1.1], [0, 1, 1.2], [0, 0, 1]])
+    # a single value is `tx` with an implicit `ty` of zero
+    a = tf("translate(5)")
+    assert len(a) == 1
+    assert g.np.allclose(a[0], [[1, 0, 5], [0, 1, 0], [0, 0, 1]])
 
     a = tf(
         " translate(1.1    1.2   )       "
