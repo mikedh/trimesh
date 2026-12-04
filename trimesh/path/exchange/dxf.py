@@ -406,14 +406,17 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
 
         # the current entities and vertices of the referenced block.
         cv, ce = blocks[name]
-        if not np.isclose(*np.abs(scale)):
+        if not np.isclose(*np.abs(scale), atol=0.0):
             # arcs are only valid under similarity transforms so
             # discretize them into lines before a non-uniform scale
+            base = np.array(cv)
+            # sample relative to the block size so units don't matter
+            size = np.ptp(base, axis=0).max() or 1.0
             cv = list(cv)
             ce = list(ce)
             for j, i in enumerate(ce):
                 if isinstance(i, Arc):
-                    path = i.discrete(np.array(cv))
+                    path = i.discrete(base, scale=size)
                     ce[j] = Line(points=len(cv) + np.arange(len(path)), layer=i.layer)
                     cv.extend(path)
             cv = np.array(cv)
