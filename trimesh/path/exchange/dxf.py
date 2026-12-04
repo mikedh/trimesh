@@ -316,6 +316,9 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
         # with the same group code
 
         points = np.column_stack((e["10"], e["20"])).astype(np.float64)
+        if len(points) == 0:
+            log.warning("Skipping DXF SPLINE without control points")
+            return
         knots = np.array(e["40"]).astype(np.float64)
 
         # if there are only two points, save it as a line
