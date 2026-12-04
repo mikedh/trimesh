@@ -480,6 +480,10 @@ def test_comment():
     text = "#naahah\nhey whats up\nhi"
     assert f(text) == "hey whats up\nhi"
 
+    # a comment after the first lines must not repeat them
+    text = "hey\nwhats up # naahah\nhi"
+    assert f(text).split() == ["hey", "whats", "up", "hi"]
+
     text = "#naahah\nhey whats up\n hi"
     assert f(text) == "hey whats up\n hi"
 
