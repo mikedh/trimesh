@@ -94,6 +94,26 @@ class DXFTest(g.unittest.TestCase):
         assert len(d.entities[0].points) == len(r.entities[0].points)
         assert len(d.entities[0].knots) == len(r.entities[0].knots)
 
+    def test_fit_point_only_spline(self):
+        # The spline has fit points (11/21/31), but no control points (10/20/30).
+        dxf = "".join(
+            (
+                "0\nSECTION\n2\nENTITIES\n",
+                "0\nSPLINE\n70\n8\n71\n3\n72\n0\n73\n0\n74\n4\n",
+                "11\n0\n21\n0\n31\n0\n11\n2\n21\n3\n31\n0\n",
+                "11\n4\n21\n0\n31\n0\n11\n6\n21\n2\n31\n0\n",
+                "0\nLINE\n10\n2\n20\n3\n30\n0\n11\n5\n21\n7\n31\n0\n",
+                "0\nENDSEC\n0\nEOF\n",
+            )
+        )
+        with self.assertLogs("trimesh", level="WARNING") as logs:
+            path = g.trimesh.load_path(g.io_wrap(dxf), file_type="dxf")
+
+        assert any("DXF SPLINE without control points" in msg for msg in logs.output)
+        assert len(path.entities) == 1
+        assert g.np.array_equal(path.bounds, [[2, 3], [5, 7]])
+        assert path.length == 5.0
+
     def test_versions(self):
         """
         DXF files have a bajillion versions, so test against
