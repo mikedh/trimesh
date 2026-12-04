@@ -238,6 +238,20 @@ class DXFTest(g.unittest.TestCase):
         # DXF scales then rotates counterclockwise then translates
         assert g.np.allclose(path.vertices, [[10, 0], [10, 2]])
 
+    def test_insert_nonuniform_circle(self):
+        # a circle of radius 5 inserted with x scale 2 is an ellipse
+        tags = ["0", "SECTION", "2", "BLOCKS", "0", "BLOCK", "2", "c"]
+        tags += ["0", "CIRCLE", "10", "0", "20", "0", "40", "5"]
+        tags += ["0", "ENDBLK", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
+        tags += ["0", "INSERT", "2", "c", "10", "0", "20", "0"]
+        tags += ["41", "2", "42", "1", "0", "ENDSEC", "0", "EOF"]
+        path = g.trimesh.load_path(
+            g.trimesh.util.wrap_as_stream("\n".join(tags)), file_type="dxf"
+        )
+        assert g.np.allclose(path.bounds, [[-10, -5], [10, 5]], atol=0.01)
+        # perimeter of an ellipse with semi-axes 10 and 5
+        assert g.np.isclose(path.length, 48.44, atol=0.1)
+
 
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
