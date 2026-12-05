@@ -105,6 +105,38 @@ def load_3MF(file_obj, postprocess=True, **kwargs):
     # keep track of names we can use
     consumed_counts = {}
     consumed_names = set()
+    # {path: {object id: element}} for objects not yet read from `path`
+    external = {}
+
+    def load_external(path, object_id, name):
+        """
+        Load an object from a non-root model file, along with
+        the objects in that file it references as components.
+        """
+        # object IDs are only unique within their own model file
+        key = (path, object_id)
+        if path not in external:
+            archive[path].seek(0)
+            external[path] = {}
+            for _, o in etree.iterparse(
+                archive[path], tag=("{*}object"), events=("end",), **XML_PARSER_OPTIONS
+            ):
+                external[path].setdefault(o.attrib.get("id"), o)
+        element = external[path].pop(object_id, None)
+        if element is None:
+            # the object was already read, or the file has no object with this ID
+            return key
+
+        id_name[key] = unique_name(name, consumed_names, consumed_counts)
+        consumed_names.add(id_name[key])
+        for mesh in element.iter("{*}mesh"):
+            v, f = _read_mesh(mesh)
+            v_seq[key].append(v)
+            f_seq[key].append(f)
+        for c in element.iter("{*}component"):
+            child = load_external(path, c.attrib["objectid"], name)
+            components[key].append((child, _attrib_to_transform(c.attrib)))
+        return key
 
     # iterate the XML object and build elements with an LXML iterator
     # loaded elements are cleared to avoid ballooning memory
@@ -137,33 +169,17 @@ def load_3MF(file_obj, postprocess=True, **kwargs):
             for c in obj.iter("{*}component"):
                 mesh_index = c.attrib["objectid"]
                 transform = _attrib_to_transform(c.attrib)
-                components[index].append((mesh_index, transform))
 
                 # if this references another file as the `path` attrib
                 path = next(
                     (v.strip("/") for k, v in c.attrib.items() if k.endswith("path")),
                     None,
                 )
-                if path is not None and path in archive:
-                    archive[path].seek(0)
-                    name = unique_name(
-                        obj.attrib.get("name", str(mesh_index)),
-                        consumed_names,
-                        consumed_counts,
+                if path in archive:
+                    mesh_index = load_external(
+                        path, mesh_index, obj.attrib.get("name", str(mesh_index))
                     )
-                    consumed_names.add(name)
-                    # store name reference on the index
-                    id_name[mesh_index] = name
-
-                    for _, m in etree.iterparse(
-                        archive[path],
-                        tag=("{*}mesh"),
-                        events=("end",),
-                        **XML_PARSER_OPTIONS,
-                    ):
-                        v, f = _read_mesh(m)
-                        v_seq[mesh_index].append(v)
-                        f_seq[mesh_index].append(f)
+                components[index].append((mesh_index, transform))
 
         # parse build
         if "build" in obj.tag:
@@ -174,6 +190,8 @@ def load_3MF(file_obj, postprocess=True, **kwargs):
                 partnumber = item.attrib.get("partnumber", None)
                 # the index of the geometry this item instantiates
                 build_items.append((item.attrib["objectid"], transform, partnumber))
+    # `load_external` refers to itself, so drop it to free its closure now
+    load_external = None
 
     # have one mesh per 3MF object
     # one mesh per geometry ID, store as kwargs for the object
