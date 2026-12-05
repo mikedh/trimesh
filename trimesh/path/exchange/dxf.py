@@ -160,10 +160,21 @@ def load_dxf(file_obj, **kwargs):
             blocks = {}
             for index in np.array_split(np.arange(len(blob_block)), block_infl):
                 try:
+                    block = blob_block[index]
                     v, e, name = convert_entities(
-                        blob_block[index], blob_block_raw[index], return_name=True
+                        block, blob_block_raw[index], return_name=True
                     )
                     if len(e) > 0:
+                        # Read only the BLOCK header, not coordinates of its entities.
+                        header_end = next(
+                            (i for i in range(1, len(block)) if block[i, 0] == "0"),
+                            len(block),
+                        )
+                        header = dict(block[1:header_end])
+                        base = (float(header.get("10", 0)), float(header.get("20", 0)))
+                        if base != (0, 0):
+                            # INSERT transforms vertices relative to the block base.
+                            v -= base
                         blocks[name] = (v, e)
                 except BaseException:
                     pass
