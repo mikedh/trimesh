@@ -543,3 +543,22 @@ def test_mass_against_solidworks():
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     test_mass_against_solidworks()
+
+
+def test_translated_mass_properties():
+    # mass properties shouldn't change when a mesh is
+    # translated far from the origin (#2729)
+    box = g.trimesh.creation.box(extents=[1.0, 2.0, 3.0])
+
+    for offset in [1e5, 1e6, 1e8]:
+        moved = box.copy()
+        moved.vertices += offset
+
+        # center of mass should track the translation
+        assert g.np.allclose(moved.center_mass - offset, box.center_mass, atol=1e-6)
+        # inertia about the center of mass should be unchanged
+        assert g.np.allclose(
+            moved.moment_inertia, box.moment_inertia, rtol=1e-10, atol=1e-10
+        )
+        # and principal moments must stay positive
+        assert (g.np.linalg.eigvalsh(moved.moment_inertia) > 0.0).all()
