@@ -245,6 +245,12 @@ def mass_properties(
     if not util.is_shape(triangles, (-1, 3, 3)):
         raise ValueError("Triangles must be (n, 3, 3)!")
 
+    # integrate about a reference point near the data: far from the
+    # origin the subtraction of large nearly-equal integrals loses
+    # precision to catastrophic cancellation (#2729)
+    origin = triangles.mean(axis=(0, 1))
+    triangles = triangles - origin
+
     if crosses is None:
         crosses = cross(triangles)
     if density is None:
@@ -298,8 +304,9 @@ def mass_properties(
         if np.abs(volume) < tol.zero:
             # if there is no volume set center of mass to the centroid
             log.debug("volume is negative center of mass is almost certain to be wrong!")
-        # otherwise get it from the integration
-        center_mass = integrated[1:4] / volume
+        # otherwise get it from the integration, transformed
+        # back into the original (global) frame
+        center_mass = integrated[1:4] / volume + origin
 
     result = MassProperties(
         density=density,
@@ -312,18 +319,22 @@ def mass_properties(
         return result
 
     inertia = np.zeros((3, 3))
+    # the inertia subtraction needs the center of mass in the
+    # local integration frame; the result is about the center
+    # of mass and so is identical in both frames
+    center_local = center_mass - origin
     inertia[0, 0] = (
-        integrated[5] + integrated[6] - (volume * (center_mass[[1, 2]] ** 2).sum())
+        integrated[5] + integrated[6] - (volume * (center_local[[1, 2]] ** 2).sum())
     )
     inertia[1, 1] = (
-        integrated[4] + integrated[6] - (volume * (center_mass[[0, 2]] ** 2).sum())
+        integrated[4] + integrated[6] - (volume * (center_local[[0, 2]] ** 2).sum())
     )
     inertia[2, 2] = (
-        integrated[4] + integrated[5] - (volume * (center_mass[[0, 1]] ** 2).sum())
+        integrated[4] + integrated[5] - (volume * (center_local[[0, 1]] ** 2).sum())
     )
-    inertia[0, 1] = -(integrated[7] - (volume * np.prod(center_mass[[0, 1]])))
-    inertia[1, 2] = -(integrated[8] - (volume * np.prod(center_mass[[1, 2]])))
-    inertia[0, 2] = -(integrated[9] - (volume * np.prod(center_mass[[0, 2]])))
+    inertia[0, 1] = -(integrated[7] - (volume * np.prod(center_local[[0, 1]])))
+    inertia[1, 2] = -(integrated[8] - (volume * np.prod(center_local[[1, 2]])))
+    inertia[0, 2] = -(integrated[9] - (volume * np.prod(center_local[[0, 2]])))
     inertia[2, 0] = inertia[0, 2]
     inertia[2, 1] = inertia[1, 2]
     inertia[1, 0] = inertia[0, 1]
