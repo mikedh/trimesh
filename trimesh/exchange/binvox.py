@@ -289,22 +289,36 @@ def export_binvox(voxel, axis_order="xzy"):
     Returns
     -----------
     result : bytes
-      Representation according to binvox spec
+      Representation according to binvox spec. A non-cubic
+      grid is padded with empty voxels to a cube, as binvox
+      only stores a single scale for the whole grid.
     """
+    from ..voxel import encoding as enc
+
     translate = voxel.translation
-    scale = voxel.scale * (np.array(voxel.shape) - 1)
-    (neg_scale,) = np.where(scale < 0)
+    # binvox stores a single scale so the voxel pitch must be uniform
+    pitch = voxel.scale
+    (neg_scale,) = np.where(pitch < 0)
     encoding = voxel.encoding.flip(neg_scale)
-    scale = np.abs(scale)
-    if not util.allclose(scale[0], scale[1:], 1e-6 * scale[0] + 1e-8):
+    pitch = np.abs(pitch)
+    if not util.allclose(pitch[0], pitch[1:], 1e-6 * pitch[0] + 1e-8):
         raise ValueError("Can only export binvox with uniform scale")
-    scale = scale[0]
+    # binvox grids are cubic: pad the high end of shorter axes
+    # with empty voxels so occupied indices keep their position
+    shape = np.array(voxel.shape, dtype=np.int64)
+    size = shape.max()
+    if (shape != size).any():
+        encoding = enc.DenseEncoding(
+            np.pad(encoding.dense, [(0, size - s) for s in shape.tolist()])
+        )
+        shape[:] = size
+    scale = pitch[0] * (size - 1)
     if axis_order == "xzy":
         encoding = encoding.transpose((0, 2, 1))
     elif axis_order != "xyz":
         raise ValueError('Invalid axis_order: must be one of ("xyz", "xzy")')
     rle_data = encoding.flat.run_length_data(dtype=np.uint8)
-    return binvox_bytes(rle_data, shape=voxel.shape, translate=translate, scale=scale)
+    return binvox_bytes(rle_data, shape=shape, translate=translate, scale=scale)
 
 
 class Binvoxer:
