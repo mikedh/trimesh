@@ -266,29 +266,23 @@ def arc_bounds(three: ArrayLike, closed: ArrayLike) -> NDArray[float64]:
     three = np.asanyarray(three, dtype=np.float64)
     dimension = three.shape[-1]
     three = three.reshape((-1, 3, dimension))
-    # treat a 2D arc as a 3D arc lying flat at Z=0 so one formula handles both
-    # the axes are (arc, point, coordinate) so fill the first `dimension` coordinates
+    # treat a 2D arc as a 3D arc lying at Z=0
     padded = np.zeros((len(three), 3, 3), dtype=np.float64)
     padded[:, :, :dimension] = three
 
-    # measure from the middle point: subtracting nearby points first keeps small
-    # differences from being rounded away when the coordinates are large
+    # measure from the middle point for numeric stability
     offset = padded[:, 1]
     start, end = padded[:, 0] - offset, padded[:, 2] - offset
 
-    # the cross product of two vectors in the arc's plane points straight out of
-    # that plane and is called the "normal"; with your right thumb along it your
-    # fingers curl from start through middle to end. it is written out column by
-    # column because `np.cross` is slow on small arrays
+    # the cross product of two vectors in the arc's plane
+    # `np.cross` is slow on small arrays so just write it out
     normal = (
         end[:, [1, 2, 0]] * start[:, [2, 0, 1]] - end[:, [2, 0, 1]] * start[:, [1, 2, 0]]
     )
-    # squared length of the normal which is zero when the three points are on one line
+    # squared length of the normal
     square = (normal**2).sum(axis=1, keepdims=True)
 
-    # the center is the point the same distance from all three points; measured
-    # from the middle point, solving |c - start| = |c| = |c - end| gives this
-    # weighted sum of `start` and `end` where `dot` is their dot product
+    # the center is the point the same distance three points
     start_squared = (start**2).sum(axis=1, keepdims=True)
     end_squared = (end**2).sum(axis=1, keepdims=True)
     dot = (start * end).sum(axis=1, keepdims=True)
@@ -297,20 +291,16 @@ def arc_bounds(three: ArrayLike, closed: ArrayLike) -> NDArray[float64]:
         + start_squared * (end_squared - dot) * end
     ) / (2.0 * square)
 
-    # two perpendicular vectors in the arc's plane that are each one radius long:
-    # `radial` points from the center to the start, and `tangent` is `radial`
-    # turned a quarter turn in the direction of travel, divided by the length of
-    # the normal so it stays one radius long. every point on the circle is
-    # `center + cos(t) * radial + sin(t) * tangent` where `t` is the angle
-    # traveled from the start
+    # two perpendicular vectors in the arc's plane
+    # `radial` points from the center to the start
+    # `tangent` is tangent
     radial = start - local_center
     tangent = (
         normal[:, [1, 2, 0]] * radial[:, [2, 0, 1]]
         - normal[:, [2, 0, 1]] * radial[:, [1, 2, 0]]
     ) / np.sqrt(square)
 
-    # the angle `t` of the end point: `arctan2` gives -pi to pi and `mod` moves it
-    # to 0 to 2*pi, and a closed arc is a full circle
+    # the angle `t` of the end point
     center_to_end = end - local_center
     sweep = np.mod(
         np.arctan2(
