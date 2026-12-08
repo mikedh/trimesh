@@ -238,6 +238,59 @@ class DXFTest(g.unittest.TestCase):
         # DXF scales then rotates counterclockwise then translates
         assert g.np.allclose(path.vertices, [[10, 0], [10, 2]])
 
+    def test_extrusion_mirror(self):
+        # an extrusion of (0, 0, -1) maps OCS x to -WCS x
+        z = ["210", "0", "220", "0", "230", "-1"]
+        tags = ["0", "SECTION", "2", "ENTITIES"]
+        tags += ["0", "ARC", "10", "-50", "20", "0", "40", "5", "50", "0", "51", "90"]
+        tags += z + ["0", "CIRCLE", "10", "-50", "20", "0", "40", "5"]
+        tags += z + ["0", "LWPOLYLINE", "90", "2", "70", "0"]
+        tags += ["10", "0", "20", "0", "42", "1", "10", "-10", "20", "0"]
+        tags += z + ["0", "TEXT", "10", "-50", "20", "0", "40", "1", "1", "hi"]
+        tags += z + ["0", "ENDSEC", "0", "EOF"]
+        path = g.trimesh.load_path(
+            g.trimesh.util.wrap_as_stream("\n".join(tags)), file_type="dxf"
+        )
+        arc, circle, bulge, text = path.entities
+        v, h = path.vertices, 5 * g.np.sqrt(0.5)
+        # ordered points check position and direction, matching ezdxf
+        assert g.np.allclose(v[arc.points], [[45, 0], [50 - h, h], [50, 5]])
+        assert g.np.allclose(v[circle.points], [[45, 0], [50, 5], [55, 0]])
+        assert g.np.allclose(bulge.bounds(v), [[0, 0], [10, 5]])
+        assert g.np.allclose(v[[text.origin, text.vector]], [[50, 0], [49, 0]])
+
+    def test_extrusion_file(self):
+        # from GDAL's autotest: the same shapes in each quadrant,
+        # two of them drawn with an extrusion of (0, 0, -1)
+        p = g.get_mesh("2D/ocs2wcs1.dxf")
+        mid = [p.vertices[e.points].mean(axis=0) for e in p.entities]
+        quads = g.np.sign(mid).reshape((4, -1, 2))
+        assert (quads == quads[:, :1]).all()
+        assert len(g.np.unique(quads[:, 0], axis=0)) == 4
+
+
+@g.pytest.mark.parametrize(
+    ("radius", "start", "end", "arc_length"),
+    [(0, 0, 90, 0), (1, 0, 0, 0), (1, 270, 0, g.np.pi / 2)],
+)
+def test_zero_length_arc(monkeypatch, radius, start, end, arc_length):
+    # generic enables strict path assertions. Use the normal DXF loader behavior.
+    monkeypatch.setattr(g.tol_path, "strict", False)
+    drawing = "0 SECTION 2 ENTITIES 0 LINE 8 0 10 0 20 0 11 2 21 0 "
+    drawing += f"0 ARC 8 0 10 5 20 5 40 {radius} 50 {start} 51 {end} 0 ENDSEC 0 EOF"
+    path = g.trimesh.load(g.io_wrap(drawing.replace(" ", "\n")), file_type="dxf")
+    assert len(path.entities) == (2 if arc_length else 1)
+    assert g.np.isclose(path.length, 2 + arc_length)
+
+    glb = g.trimesh.Scene(path).export(file_type="glb")
+    scene = g.trimesh.load_scene(g.io_wrap(glb), file_type="glb", process=False)
+    (lines,) = scene.geometry.values()
+    # GL_LINES stores independent pairs of endpoints.
+    segments = lines.vertices.reshape((-1, 2, 3))
+    assert g.np.allclose(segments[0], [[0, 0, 0], [2, 0, 0]])
+    lengths = g.np.linalg.norm(segments[:, 1] - segments[:, 0], axis=1)
+    assert g.np.isclose(lengths.sum(), 2 + arc_length, rtol=0.002)
+
 
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()

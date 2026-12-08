@@ -11,10 +11,9 @@ from logging import getLogger
 
 import numpy as np
 
-from .. import util
 from ..typed import Hashable
 from ..util import ABC
-from .arc import arc_center, discretize_arc
+from .arc import arc_bounds, arc_center, discretize_arc
 from .curve import discretize_bezier, discretize_bspline
 
 log = getLogger(__name__)
@@ -722,22 +721,7 @@ class Arc(Entity):
         bounds : (2, dimension) float
           Coordinates of AABB in (min, max) form
         """
-        if util.is_shape(vertices, (-1, 2)) and self.closed:
-            # if we have a closed arc (a circle), we can return the actual bounds
-            # this only works in two dimensions, otherwise this would return the
-            # AABB of an sphere
-            info = self.center(vertices, return_normal=False, return_angle=False)
-            bounds = np.array(
-                [info.center - info.radius, info.center + info.radius], dtype=np.float64
-            )
-        else:
-            # since the AABB of a partial arc is hard, approximate
-            # the bounds by just looking at the discrete values
-            discrete = self.discrete(vertices)
-            bounds = np.array(
-                [discrete.min(axis=0), discrete.max(axis=0)], dtype=np.float64
-            )
-        return bounds
+        return arc_bounds(vertices[self.points], [self.closed])[0]
 
 
 class Curve(Entity):

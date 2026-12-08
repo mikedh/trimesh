@@ -56,6 +56,9 @@ def arc_center(
       Arc center, radius, and other information.
     """
     points = np.asanyarray(points, dtype=np.float64)
+    # compute relative to a point on the arc so results are stable under translation
+    origin = points[1]
+    points = points - origin
 
     # get the non-unit vectors of the three points
     vectors = points[[2, 0, 1]] - points[[1, 2, 0]]
@@ -86,10 +89,12 @@ def arc_center(
 
     if tol.strict:
         # all points should be at the calculated radius from center
-        assert util.allclose(np.linalg.norm(points - center, axis=1), radius)
+        assert util.allclose(
+            np.linalg.norm(points - center, axis=1) / radius, 1.0, tol.zero
+        )
 
     # start with initial results
-    result = {"center": center, "radius": radius}
+    result = {"center": center + origin, "radius": radius}
     if return_normal:
         if points.shape == (3, 2):
             # for 2D arcs still use the cross product so that
@@ -243,3 +248,91 @@ def to_threepoint(center, radius, angles=None):
     three = (np.column_stack((np.cos(angles), np.sin(angles))) * radius) + center
 
     return three
+
+
+def arc_bounds(three: ArrayLike, closed: ArrayLike) -> NDArray[float64]:
+    """
+    Exact axis aligned bounding boxes of 2D or 3D three point arcs.
+
+    Parameters
+    -----------
+    three : (n, 3, dimension) float
+      Start, middle and end point of each arc
+    closed : (n,) bool
+      Which arcs are full circles
+
+    Returns
+    -----------
+    bounds : (n, 2, dimension) float
+      The (min, max) corners of each arc's AABB
+    """
+    three = np.asanyarray(three, dtype=np.float64)
+    dimension = three.shape[-1]
+    three = three.reshape((-1, 3, dimension))
+    # treat a 2D arc as a 3D arc lying at Z=0
+    padded = np.zeros((len(three), 3, 3), dtype=np.float64)
+    padded[:, :, :dimension] = three
+
+    # measure from the middle point for numeric stability
+    offset = padded[:, 1]
+    start, end = padded[:, 0] - offset, padded[:, 2] - offset
+
+    # the cross product of two vectors in the arc's plane
+    # `np.cross` is slow on small arrays so just write it out
+    normal = (
+        end[:, [1, 2, 0]] * start[:, [2, 0, 1]] - end[:, [2, 0, 1]] * start[:, [1, 2, 0]]
+    )
+    # squared length of the normal
+    square = (normal**2).sum(axis=1, keepdims=True)
+
+    # the center is the point the same distance three points
+    start_squared = (start**2).sum(axis=1, keepdims=True)
+    end_squared = (end**2).sum(axis=1, keepdims=True)
+    dot = (start * end).sum(axis=1, keepdims=True)
+    local_center = (
+        end_squared * (start_squared - dot) * start
+        + start_squared * (end_squared - dot) * end
+    ) / (2.0 * square)
+
+    # two perpendicular vectors in the arc's plane
+    # `radial` points from the center to the start
+    # `tangent` is tangent
+    radial = start - local_center
+    tangent = (
+        normal[:, [1, 2, 0]] * radial[:, [2, 0, 1]]
+        - normal[:, [2, 0, 1]] * radial[:, [1, 2, 0]]
+    ) / np.sqrt(square)
+
+    # the angle `t` of the end point
+    center_to_end = end - local_center
+    sweep = np.mod(
+        np.arctan2(
+            (center_to_end * tangent).sum(axis=1, keepdims=True),
+            (center_to_end * radial).sum(axis=1, keepdims=True),
+        ),
+        np.pi * 2.0,
+    )
+    sweep[np.asanyarray(closed, dtype=bool)] = np.pi * 2.0
+
+    # along one axis the circle's coordinate is `center + a * cos(t) + b * sin(t)`
+    # with `a` and `b` that axis of `radial` and `tangent`. that sum is a single
+    # wave of height `hypot(a, b) = sqrt(a**2 + b**2)` which tops out at the angle
+    # `arctan2(b, a)` and bottoms out half a turn (pi) later. so `extent` is how
+    # far the circle reaches past its center on each axis, and `peak` is the
+    # angle where it gets there
+    peak = np.mod(np.arctan2(tangent, radial), np.pi * 2.0)
+    extent = np.hypot(radial, tangent)
+    # move the center back out of middle-point coordinates
+    center = local_center + offset
+
+    # if the arc passes that angle before it ends the circle's top or bottom is
+    # on the arc. if it doesn't, the largest or smallest value on that axis is at
+    # an end of the arc and the three points include both ends
+    lower = np.where(
+        np.mod(peak + np.pi, np.pi * 2.0) <= sweep,
+        center - extent,
+        padded.min(axis=1),
+    )
+    upper = np.where(peak <= sweep, center + extent, padded.max(axis=1))
+    # drop the Z column added for 2D arcs
+    return np.stack((lower, upper), axis=1)[:, :, :dimension]

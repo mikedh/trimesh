@@ -248,7 +248,10 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
         C = np.array([e["10"], e["20"]], dtype=np.float64)
         # the start and end angle of the arc, in degrees
         # this may depend on an AUNITS header data
-        A = np.radians(np.array([e["50"], e["51"]], dtype=np.float64))
+        start, end = float(e["50"]), float(e["51"])
+        if R == 0.0 or start == end:
+            return
+        A = np.radians([start, end])
         # convert center/radius/angle representation
         # to three points on the arc representation
         points = to_threepoint(center=C[:2], radius=R, angles=A)
@@ -452,6 +455,8 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
         chunk = blob[index]
         # the string representing entity type
         entity_type = chunk[0][1]
+        # vertices before this entity, to mirror any it adds
+        start = len(vertices)
 
         # if we are referencing a block or insert by name make
         # sure the name key is in the original case vs upper-case
@@ -527,6 +532,11 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
             loader(entity_data)
         elif entity_type != "ENTITIES":
             unsupported[entity_type] += 1
+        # these are in the OCS: an extrusion with negative Z mirrors X
+        if entity_type in ("ARC", "CIRCLE", "LWPOLYLINE", "TEXT") and any(
+            chunk[chunk[:, 0] == "230", 1].astype(np.float64) < 0
+        ):
+            vertices[start:] = np.reshape(vertices[start:], (-1, 2)) * [-1, 1]
     if len(unsupported) > 0:
         log.debug(
             "skipping dxf entities: {}".format(
