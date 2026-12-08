@@ -83,6 +83,60 @@ def test_roundtrip():
             assert s_partnumbers == r_partnumbers, (s_partnumbers, r_partnumbers)
 
 
+def test_component_path():
+    # a component with a `path` references the object with the
+    # matching `objectid` in that model file, not every mesh in it
+    a = g.trimesh.creation.box()
+    b = g.trimesh.creation.icosphere()
+    c = g.trimesh.creation.cylinder(radius=1.0, height=1.0)
+
+    def obj(index, m):
+        v = "".join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in m.vertices)
+        t = "".join(f'<triangle v1="{i}" v2="{j}" v3="{k}"/>' for i, j, k in m.faces)
+        return f"""<object id="{index}"><mesh>
+            <vertices>{v}</vertices><triangles>{t}</triangles></mesh></object>"""
+
+    def model(resources, build=""):
+        return f"""<model
+            xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+            xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06">
+            <resources>{resources}</resources><build>{build}</build></model>"""
+
+    path = 'p:path="/3D/sub.model"'
+    # `id="1"` in the root file is a different object than in `sub.model`
+    root = model(
+        obj(1, c)
+        + f"""<object id="3"><components>
+            <component {path} objectid="1"/>
+            <component {path} objectid="2"/>
+            <component {path} objectid="1" transform="1 0 0 0 1 0 0 0 1 5 0 0"/>
+            <component {path} objectid="4"/>
+            </components></object>""",
+        '<item objectid="3"/><item objectid="1"/>',
+    )
+    # components in `sub.model` reference objects in `sub.model`
+    sub = model(
+        obj(1, a)
+        + obj(2, b)
+        + """<object id="4"><components>
+            <component objectid="2" transform="1 0 0 0 1 0 0 0 1 10 0 0"/>
+            </components></object>"""
+    )
+    archive = g.trimesh.util.compress({"3D/3dmodel.model": root, "3D/sub.model": sub})
+    s = g.trimesh.load_scene(g.trimesh.util.wrap_as_stream(archive), file_type="3mf")
+
+    # every geometry is exactly one source mesh, loaded once
+    assert sorted(len(m.faces) for m in s.geometry.values()) == sorted(
+        len(m.faces) for m in (a, b, c)
+    )
+    # the scene has exactly the triangles of every instance
+    expected = [a, b, c, a.copy().apply_translation([5, 0, 0])]
+    expected.append(b.copy().apply_translation([10, 0, 0]))
+    rows = [
+        t.reshape((-1, 9)).round(6)
+        for t in (s.triangles, g.np.vstack([m.triangles for m in expected]))
+    ]
+    assert g.np.array_equal(*(r[g.np.lexsort(r.T)] for r in rows))
 def test_metadata():
     import io
     import zipfile
