@@ -131,7 +131,9 @@ def test_component_path():
             xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06">
             <resources>{resources}</resources><build>{build}</build></model>"""
 
-    path = 'p:path="/3D/sub.model"'
+    # slicers like Bambu and Orca name parts with spaces and mixed case
+    name = "3D/Objects/Sub Part_1.model"
+    path = f'p:path="/{name}"'
     # `id="1"` in the root file is a different object than in `sub.model`
     root = model(
         obj(1, c)
@@ -151,7 +153,7 @@ def test_component_path():
             <component objectid="2" transform="1 0 0 0 1 0 0 0 1 10 0 0"/>
             </components></object>"""
     )
-    archive = g.trimesh.util.compress({"3D/3dmodel.model": root, "3D/sub.model": sub})
+    archive = g.trimesh.util.compress({"3D/3dmodel.model": root, name: sub})
     s = g.trimesh.load_scene(g.trimesh.util.wrap_as_stream(archive), file_type="3mf")
 
     # every geometry is exactly one source mesh, loaded once
