@@ -241,10 +241,15 @@ def mass_properties(
     info : dict
       Mass properties
     """
-    triangles = np.asanyarray(triangles, dtype=np.float64)
+    triangles = np.asarray(triangles, dtype=np.float64)
     if not util.is_shape(triangles, (-1, 3, 3)):
         raise ValueError("Triangles must be (n, 3, 3)!")
 
+    center = np.zeros(3)
+    if center_mass is None:
+        # moments far from the origin cancel catastrophically so shift near it
+        center = triangles[:, 0].mean(axis=0)
+        triangles = triangles - center
     if crosses is None:
         crosses = cross(triangles)
     if density is None:
@@ -259,19 +264,9 @@ def mass_properties(
 
     # for the x coordinates of every triangle
     # triangles[:,:,0] will give rows like [[x0, x1, x2], ...]
-    f2 = (
-        triangles[:, 0, :] ** 2
-        + triangles[:, 1, :] ** 2
-        + triangles[:, 0, :] * triangles[:, 1, :]
-        + triangles[:, 2, :] * f1
-    )
-    f3 = (
-        (triangles[:, 0, :] ** 3)
-        + (triangles[:, 0, :] ** 2) * (triangles[:, 1, :])
-        + (triangles[:, 0, :]) * (triangles[:, 1, :] ** 2)
-        + (triangles[:, 1, :] ** 3)
-        + (triangles[:, 2, :] * f2)
-    )
+    squares = triangles[:, 0, :] ** 2 + triangles[:, 1, :] ** 2
+    f2 = squares + triangles[:, 0, :] * triangles[:, 1, :] + triangles[:, 2, :] * f1
+    f3 = (triangles[:, 0, :] + triangles[:, 1, :]) * squares + triangles[:, 2, :] * f2
     g0 = f2 + (triangles[:, 0, :] + f1) * triangles[:, 0, :]
     g1 = f2 + (triangles[:, 1, :] + f1) * triangles[:, 1, :]
     g2 = f2 + (triangles[:, 2, :] + f1) * triangles[:, 2, :]
@@ -305,7 +300,7 @@ def mass_properties(
         density=density,
         mass=density * volume,
         volume=volume,
-        center_mass=center_mass,
+        center_mass=center_mass + center,
     )
 
     if skip_inertia:

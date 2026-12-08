@@ -97,6 +97,61 @@ def test_inertia_basic():
     assert tf_test.max() < 1e-6
 
 
+def test_mass_stability():
+    """
+    Scaled, rotated and translated meshes keep volume, center of mass
+    and inertia within 100x the rounding of their moved vertices.
+    """
+    tf = g.trimesh.transformations
+    cases = [(1e-20, 0.0), (1e20, 0.0), (1.0, 1e5), (1.0, 1e10)]
+    random = g.np.random.default_rng(0)
+    errors, floors = [], []
+    for mesh in g.get_meshes():
+        if not mesh.is_volume:
+            continue
+        for _ in range(15):
+            for scale, translate in cases:
+                rotation = tf.random_rotation_matrix(random.random(3))[:3, :3]
+                translation = (random.random(3) - 0.5) * 2 * translate
+                vertices = mesh.vertices @ (rotation.T * scale) + translation
+                moved = g.trimesh.triangles.mass_properties(vertices[mesh.faces])
+
+                # relative rounding of the input and moved vertices
+                floor = g.np.spacing(g.np.abs(vertices).max()) / (mesh.scale * scale)
+                floor += g.np.spacing(g.np.abs(mesh.vertices).max()) / mesh.scale
+                center_mass = (moved.center_mass - translation) @ rotation / scale
+                inertia = rotation.T @ moved.inertia @ rotation / scale**5
+                errors.append(
+                    [
+                        abs(moved.volume / scale**3 / mesh.volume - 1),
+                        g.np.linalg.norm(center_mass - mesh.center_mass) / mesh.scale,
+                        g.np.linalg.norm(inertia - mesh.moment_inertia)
+                        / g.np.linalg.norm(mesh.moment_inertia),
+                    ]
+                )
+                floors.append(floor)
+
+    # (case, samples, quantity) relative error of volume, center of mass, inertia
+    errors = g.np.reshape(errors, (-1, len(cases), 3)).transpose(1, 0, 2)
+    floors = g.np.reshape(floors, (-1, len(cases), 1)).transpose(1, 0, 2)
+    ratios = errors / floors
+    columns = [
+        f"{q} {s} %" for s in ["p50", "max"] for q in ["volume", "center", "inertia"]
+    ]
+    print(
+        f"\n{'scale':>8}{'translate':>10}"
+        + "".join(f"{c:>15}" for c in [*columns, "floor max %"])
+    )
+    for (scale, translate), error, floor in zip(cases, errors * 100, floors * 100):
+        values = [*g.np.median(error, axis=0), *error.max(axis=0), floor.max()]
+        print(f"{scale:8.0e}{translate:10.0e}" + "".join(f"{v:15.1e}" for v in values))
+
+    # every error within 100x the rounding already in the moved vertices
+    assert ratios.shape[1] > 500
+    assert g.np.isfinite(ratios).all()
+    assert ratios.max() < 100.0, ratios.max(axis=(0, 1))
+
+
 def test_primitives():
     primitives = [
         g.trimesh.primitives.Cylinder(height=5),
