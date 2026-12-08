@@ -259,6 +259,15 @@ class DXFTest(g.unittest.TestCase):
         assert g.np.allclose(bulge.bounds(v), [[0, 0], [10, 5]])
         assert g.np.allclose(v[[text.origin, text.vector]], [[50, 0], [49, 0]])
 
+    def test_extrusion_file(self):
+        # from GDAL's autotest: the same shapes in each quadrant,
+        # two of them drawn with an extrusion of (0, 0, -1)
+        p = g.get_mesh("2D/ocs2wcs1.dxf")
+        mid = [p.vertices[e.points].mean(axis=0) for e in p.entities]
+        quads = g.np.sign(mid).reshape((4, -1, 2))
+        assert (quads == quads[:, :1]).all()
+        assert len(g.np.unique(quads[:, 0], axis=0)) == 4
+
 
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
