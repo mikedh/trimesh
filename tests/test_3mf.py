@@ -1,3 +1,5 @@
+import zipfile
+
 try:
     from . import generic as g
 except BaseException:
@@ -83,6 +85,28 @@ def test_roundtrip():
             assert s_partnumbers == r_partnumbers, (s_partnumbers, r_partnumbers)
 
 
+def test_root_model_path():
+    # the 3MF spec locates the model part through the relationship in
+    # `_rels/.rels` and doesn't require it to be `3D/3dmodel.model`
+    m = g.trimesh.creation.box()
+    exported = zipfile.ZipFile(g.io.BytesIO(m.export(file_type="3mf")))
+
+    renamed = g.io.BytesIO()
+    with zipfile.ZipFile(renamed, "w") as z:
+        for info in exported.infolist():
+            data = exported.read(info.filename)
+            name = info.filename
+            if name == "3D/3dmodel.model":
+                name = "3D/part.model"
+            elif name == "_rels/.rels":
+                data = data.replace(b"/3D/3dmodel.model", b"/3D/part.model")
+            z.writestr(name, data)
+
+    s = g.trimesh.load_scene(
+        file_obj=g.trimesh.util.wrap_as_stream(renamed.getvalue()), file_type="3mf"
+    )
+    assert len(s.geometry) == 1
+    assert g.np.allclose(s.bounds, m.bounds)
 def test_component_path():
     # a component with a `path` references the object with the
     # matching `objectid` in that model file, not every mesh in it
