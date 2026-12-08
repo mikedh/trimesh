@@ -86,27 +86,32 @@ def test_roundtrip():
 
 
 def test_root_model_path():
-    # the 3MF spec locates the model part through the relationship in
-    # `_rels/.rels` and doesn't require it to be `3D/3dmodel.model`
+    # the root model part is named by `_rels/.rels` and part names
+    # are case-insensitive so a renamed mixed-case root must load
     m = g.trimesh.creation.box()
-    exported = zipfile.ZipFile(g.io.BytesIO(m.export(file_type="3mf")))
-
-    renamed = g.io.BytesIO()
-    with zipfile.ZipFile(renamed, "w") as z:
-        for info in exported.infolist():
-            data = exported.read(info.filename)
-            name = info.filename
-            if name == "3D/3dmodel.model":
-                name = "3D/part.model"
-            elif name == "_rels/.rels":
-                data = data.replace(b"/3D/3dmodel.model", b"/3D/part.model")
-            z.writestr(name, data)
-
-    s = g.trimesh.load_scene(
-        file_obj=g.trimesh.util.wrap_as_stream(renamed.getvalue()), file_type="3mf"
+    archive = {
+        k: v.read()
+        for k, v in g.trimesh.util.decompress(
+            g.trimesh.util.wrap_as_stream(m.export(file_type="3mf")), file_type="zip"
+        ).items()
+    }
+    archive["3D/Part.MODEL"] = archive.pop("3D/3dmodel.model")
+    archive["_rels/.rels"] = archive["_rels/.rels"].replace(
+        b"/3D/3dmodel.model", b"/3d/part.model"
     )
-    assert len(s.geometry) == 1
-    assert g.np.allclose(s.bounds, m.bounds)
+    s = g.trimesh.load_scene(
+        g.trimesh.util.wrap_as_stream(g.trimesh.util.compress(archive)),
+        file_type="3mf",
+    )
+    assert g.np.array_equal(s.triangles, m.triangles)
+
+    lower = {k.lower(): g.io.BytesIO(v) for k, v in archive.items()}
+    assert g.trimesh.exchange.threemf.root_model_path(lower) == "3d/part.model"
+    # without relationships fall back to the spec default name
+    lower.pop("_rels/.rels")
+    assert g.trimesh.exchange.threemf.root_model_path(lower) == "3d/3dmodel.model"
+
+
 def test_component_path():
     # a component with a `path` references the object with the
     # matching `objectid` in that model file, not every mesh in it
@@ -161,10 +166,9 @@ def test_component_path():
         for t in (s.triangles, g.np.vstack([m.triangles for m in expected]))
     ]
     assert g.np.array_equal(*(r[g.np.lexsort(r.T)] for r in rows))
-def test_metadata():
-    import io
-    import zipfile
 
+
+def test_metadata():
     from lxml import etree
 
     # existing test models carry standard 3MF metadata
@@ -193,7 +197,7 @@ def test_metadata():
     )
     blob = scene.export(file_type="3mf")
 
-    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+    with zipfile.ZipFile(g.io.BytesIO(blob)) as z:
         root = etree.fromstring(z.read("3D/3dmodel.model"))
     tags = [etree.QName(c).localname for c in root]
     meta_els = [c for c in root if etree.QName(c).localname == "metadata"]
@@ -226,19 +230,21 @@ def test_metadata():
   <metadata name="Title">outer</metadata>
   <metadata name="file_name">spoofed.3mf</metadata>
   <resources><object id="1" type="model">
-    <metadatagroup><metadata name="Title">inner</metadata></metadatagroup>
+    <metadatagroup><metadata name="Title">inner</metadata>
+    <metadata name="Designer">inner</metadata></metadatagroup>
     <mesh><vertices>
       <vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/>
     </vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh>
   </object></resources><build><item objectid="1"/></build>
 </model>"""
-    buf = io.BytesIO()
+    buf = g.io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("3D/3dmodel.model", xml)
     buf.seek(0)
     loaded = g.trimesh.load(file_obj=buf, file_type="3mf")
     assert loaded.metadata["Title"] == "outer"
     assert "file_name" not in loaded.metadata
+    assert "Designer" not in loaded.metadata
 
 
 if __name__ == "__main__":
