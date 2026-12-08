@@ -7,7 +7,7 @@ import numpy as np
 from .. import caching, util
 from ..caching import hash_fast
 from ..transformations import fix_rigid, quaternion_matrix, rotation_matrix
-from ..typed import ArrayLike, Floating, Hashable, NDArray2D, Sequence
+from ..typed import ArrayLike, Floating, Hashable, NDArray, NDArray2D, Sequence
 
 # we compare to identity a lot
 _identity = np.eye(4)
@@ -486,6 +486,69 @@ class SceneGraph:
         """
         return [n for n, attr in self.transforms.node_data.items() if "geometry" in attr]
 
+    def instance_matrices(
+        self, geometry: Sequence[Hashable]
+    ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+        """
+        The world transform of every node in `nodes_geometry`, in its
+        order, and which of `geometry` it places: the instances
+        `trimkit.CollisionScene` and `trimkit.RayScene` take.
+
+        Parameters
+        ------------
+        geometry
+          Every geometry name the nodes place, i.e. `list(scene.geometry)`.
+
+        Returns
+        ------------
+        matrices : (k, 4, 4) float
+          Each node's transform from the base frame, as `get` returns it.
+        index : (k,) int
+          The position in `geometry` of each node's geometry.
+        """
+        # cleared with everything else in the cache when the graph changes
+        key = ("instance_matrices", self.base_frame, tuple(geometry))
+        cached = self._cache[key]
+        if cached is not None:
+            return cached
+
+        forest = self.transforms
+        nodes, parent, edges, backward, levels = forest.traversal(self.base_frame)
+        placed = self.nodes_geometry
+        if not set(placed).issubset(nodes):
+            raise ValueError(f"No path from {self.base_frame} to every node!")
+
+        # every node's edge from its parent, then from the base frame down
+        world = np.zeros((len(nodes), 4, 4), dtype=np.float64)
+        world[0] = _identity
+        world[1:] = np.reshape(
+            [forest.edge_data[edge]["matrix"] for edge in edges], (-1, 4, 4)
+        )
+        world[1:][backward] = np.linalg.inv(world[1:][backward])
+        # `get` returns a single forward edge exactly as stored but
+        # drops near-identity matrices from any longer path
+        direct = np.flatnonzero((parent[1:] == 0) & ~backward) + 1
+        stored = world[direct]
+        world[np.abs(world - _identity).max(axis=(1, 2)) <= 1e-8] = _identity
+        for start, stop in itertools.pairwise(levels[1:]):
+            world[start:stop] = world[parent[start:stop]] @ world[start:stop]
+        world[direct] = stored
+        if self.repair_rigid is not None:
+            world = fix_rigid(world, max_deviance=self.repair_rigid)
+
+        row = {node: index for index, node in enumerate(nodes)}
+        position = {name: index for index, name in enumerate(geometry)}
+        node_data = forest.node_data
+        matrices = world[np.array([row[node] for node in placed], dtype=np.int64)]
+        index = np.array(
+            [position[node_data[node]["geometry"]] for node in placed], dtype=np.int64
+        )
+        # shared by every query so an edit can't corrupt the cache
+        matrices.flags.writeable = False
+        index.flags.writeable = False
+        self._cache[key] = (matrices, index)
+        return self._cache[key]
+
     @caching.cache_decorator
     def geometry_nodes(self):
         """
@@ -806,6 +869,59 @@ class EnforcedForest:
                 queue.extend(childs)
                 collected.update(childs)
         return collected
+
+    def traversal(self, root: Hashable) -> tuple:
+        """
+        Every node reachable from `root` in breadth first order by
+        depth, which only changes when the forest's edges do.
+
+        Parameters
+        -------------
+        root : Hashable
+          The node to traverse from.
+
+        Returns
+        ------------
+        nodes : list
+          Every reachable node, `root` first.
+        parent : (n,) int
+          The position in `nodes` of each node's predecessor.
+        edges : (n - 1,) list of (u, v)
+          The edge from each node after `root` to its predecessor.
+        backward : (n - 1,) bool
+          Whether that edge points toward `root` and so is inverted.
+        levels : list of int
+          Where each depth starts in `nodes`.
+        """
+        key = ("traversal", "from", root)
+        if key in self._cache:
+            return self._cache[key]
+        children, parents = self.children, self.parents
+        nodes, parent, edges, backward, levels = [root], [0], [], [], [0, 1]
+        seen = {root}
+        while levels[-1] > levels[-2]:
+            for row in range(levels[-2], levels[-1]):
+                u = nodes[row]
+                near = [(v, (u, v), False) for v in children.get(u, [])]
+                if u in parents:
+                    near.append((parents[u], (parents[u], u), True))
+                for v, edge, flipped in near:
+                    if v in seen:
+                        continue
+                    seen.add(v)
+                    nodes.append(v)
+                    parent.append(row)
+                    edges.append(edge)
+                    backward.append(flipped)
+            levels.append(len(nodes))
+        self._cache[key] = (
+            nodes,
+            np.array(parent, dtype=np.int64),
+            edges,
+            np.array(backward, dtype=bool),
+            levels[:-1],
+        )
+        return self._cache[key]
 
     def __hash__(self):
         """

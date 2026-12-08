@@ -150,6 +150,101 @@ def test_center_random():
         assert g.np.allclose(radius, info["radius"])
 
 
+def test_span_exact():
+    # integer points on an integer circle are exact inputs on every platform
+    # so the span is exact for any sweep, direction, translation and scale,
+    # including the half circle where an arccos loses half its digits
+    from trimesh.path.arc import arc_center
+
+    radius = 5**2 * 13 * 17 * 29
+    x = g.np.arange(-radius, radius + 1)
+    y = g.np.sqrt(radius**2 - x**2)
+    half = g.np.column_stack((x, y))[(y > 0) & (y == g.np.round(y))]
+    # every point has its antipode at `index + len(half)`
+    lattice = g.np.vstack((half, -half))
+    theta = g.np.arctan2(*lattice.T[::-1])
+    random = g.np.random.default_rng(5)
+    count = len(lattice)
+    # three distinct lattice points per arc
+    general = g.np.argsort(random.random((750, count)), axis=1)[:, :3]
+    # a start, its antipode, and any other point as the middle
+    first = random.integers(count, size=250)
+    step = random.choice(g.np.delete(g.np.arange(1, count), len(half) - 1), 250)
+    antipodal = g.np.column_stack((first, first + step, first + len(half))) % count
+    for index in g.np.vstack((general, antipodal)):
+        index = index[g.np.argsort(theta[index])]
+        offset = random.integers(-3000, 3001, 2) * radius
+        three = (lattice[index] + offset) * 2.0 ** random.integers(-20, 4)
+        span = arc_center(three[:: random.choice([-1, 1])]).span
+        assert abs(span - (theta[index[2]] - theta[index[0]])) < g.tol.zero
+
+
+def test_bounds_exact():
+    # the bounds of a 2D or 3D arc in either direction are exact: every point
+    # of a dense sampling of the true arc lies inside them, and each side is
+    # touched within that sampling's own chord error
+    from trimesh.path.entities import Arc
+
+    random = g.np.random.default_rng(3)
+    samples = 100000
+    for dimension, tilt, kind in [
+        (2, 0.0, g.trimesh.path.Path2D),
+        (3, g.np.pi, g.trimesh.path.Path3D),
+    ]:
+        three = []
+        for _ in range(200):
+            radius = random.uniform(0.01, 100.0)
+            start = random.uniform(-g.np.pi * 2.0, g.np.pi * 2.0)
+            sweep = random.choice([-1.0, 1.0]) * random.uniform(0.05, g.np.pi * 1.99)
+            dense = start + sweep * g.np.linspace(0.0, 1.0, samples)
+            circle = g.np.column_stack(
+                (g.np.cos(dense), g.np.sin(dense), g.np.zeros(samples))
+            )
+            # tilt about a random in-plane axis which leaves 2D arcs in plane
+            matrix = g.trimesh.transformations.rotation_matrix(
+                random.uniform(0.0, tilt), [*random.uniform(-1.0, 1.0, 2), 0.0]
+            )
+            truth = radius * circle @ matrix[:3, :3].T + random.uniform(-50.0, 50.0, 3)
+            truth = truth[:, :dimension]
+            three.append(truth[[0, samples // 3, -1]])
+            bounds = Arc(points=[0, 1, 2]).bounds(three[-1])
+            chord = radius * (1.0 - g.np.cos(abs(sweep) / samples / 2.0))
+            margin = g.tol.merge * radius
+            assert (truth >= bounds[0] - margin).all()
+            assert (truth <= bounds[1] + margin).all()
+            assert g.np.allclose(
+                bounds, [truth.min(axis=0), truth.max(axis=0)], atol=chord + margin
+            )
+        # vectorized path bounds match the union of every arc's exact bounds
+        entities = [Arc(points=[i, i + 1, i + 2]) for i in range(0, 600, 3)]
+        vertices = g.np.vstack(three)
+        each = g.np.vstack([e.bounds(vertices) for e in entities])
+        path = kind(entities=entities, vertices=vertices)
+        assert g.np.array_equal(path.bounds, [each.min(axis=0), each.max(axis=0)])
+
+
+def test_bounds_tilted():
+    # a half circle from 0 to 180 degrees tilted about X by `tilt` has an
+    # AABB of `center + radius * [[-1, 0, 0], [1, cos(tilt), sin(tilt)]]`
+    from trimesh.path.entities import Arc
+
+    random = g.np.random.default_rng(7)
+    angle = g.np.radians([0.0, 60.0, 180.0])
+    for tilt in random.uniform(0.0, g.np.pi / 2.0, 100):
+        radius, center = random.uniform(0.01, 100.0), random.uniform(-1e3, 1e3, 3)
+        unit = [
+            g.np.cos(angle),
+            g.np.sin(angle) * g.np.cos(tilt),
+            g.np.sin(angle) * g.np.sin(tilt),
+        ]
+        three = center + radius * g.np.column_stack(unit)[:: random.choice([-1, 1])]
+        truth = center + radius * g.np.array(
+            [[-1, 0, 0], [1, g.np.cos(tilt), g.np.sin(tilt)]]
+        )
+        bounds = Arc(points=[0, 1, 2]).bounds(three)
+        assert g.np.allclose(bounds, truth, rtol=0.0, atol=g.tol.merge)
+
+
 def test_multiroot():
     """
     Test a Path2D object containing polygons nested in

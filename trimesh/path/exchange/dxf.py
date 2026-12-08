@@ -248,7 +248,10 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
         C = np.array([e["10"], e["20"]], dtype=np.float64)
         # the start and end angle of the arc, in degrees
         # this may depend on an AUNITS header data
-        A = np.radians(np.array([e["50"], e["51"]], dtype=np.float64))
+        start, end = float(e["50"]), float(e["51"])
+        if R == 0.0 or start == end:
+            return
+        A = np.radians([start, end])
         # convert center/radius/angle representation
         # to three points on the arc representation
         points = to_threepoint(center=C[:2], radius=R, angles=A)

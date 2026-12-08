@@ -79,6 +79,8 @@ class Scene(Geometry3D):
 
         # create our cache
         self._cache = caching.Cache(id_function=self.__hash__)
+        # and one for what depends on geometry but never where it is
+        self._geometry_cache = caching.Cache(id_function=self.geometry_hash)
 
         if geometry is not None:
             # add passed geometry to scene
@@ -277,6 +279,7 @@ class Scene(Geometry3D):
           A number between 0.0 and 1.0 for how much
         face_count
           Target number of faces desired in the resulting mesh.
+          Meshes with this many faces or fewer are left unchanged.
         aggression
           An integer between `0` and `10`, the scale being roughly
           `0` is "slow and good" and `10` being "fast and bad."
@@ -286,6 +289,9 @@ class Scene(Geometry3D):
         updates = {}
         for k, v in self.geometry.items():
             if hasattr(v, "simplify_quadric_decimation"):
+                # a mesh already at or under the target has nothing to remove
+                if face_count is not None and len(v.faces) <= face_count:
+                    continue
                 updates[k] = v.simplify_quadric_decimation(
                     percent=percent, face_count=face_count, aggression=aggression
                 )
@@ -624,6 +630,84 @@ class Scene(Geometry3D):
           {Identifier hash: key in self.geometry}
         """
         return {mesh.identifier_hash: name for name, mesh in self.geometry.items()}
+
+    def __getstate__(self) -> dict:
+        # the trimkit scenes in `_geometry_cache` hold this scene, and
+        # rebuild from its geometry rather than pickle as a cycle
+        state = self.__dict__.copy()
+        state.pop("_geometry_cache", None)
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)
+        self._geometry_cache = caching.Cache(id_function=self.geometry_hash)
+
+    def geometry_hash(self) -> int:
+        """
+        A hash of the scene's geometry alone, which moving nodes
+        in the graph leaves unchanged.
+
+        Returns
+        ---------
+        hashed
+          Hash of every geometry name and geometry.
+        """
+        return caching.hash_fast(
+            "".join(
+                f"{name}{hash(value):x}" for name, value in self.geometry.items()
+            ).encode()
+        )
+
+    @property
+    def collision(self):
+        """
+        Every geometry built once into a `trimkit.CollisionScene`
+        which queries every node where it currently is, a convex
+        mesh measured as a solid. Moving nodes never rebuilds it;
+        changing geometry does.
+
+        Returns
+        ---------
+        collision : trimesh.scene.queries.SceneCollision
+          i.e. `collision.nodes[collision.collides().pairs]`
+        """
+        collision = self._geometry_cache["collision"]
+        if collision is None:
+            try:
+                from .queries import SceneCollision
+            except ImportError as E:
+                raise ImportError(
+                    "`Scene.collision` requires `pip install trimkit` (Python >= 3.12)"
+                ) from E
+
+            collision = SceneCollision(self)
+            self._geometry_cache["collision"] = collision
+        return collision
+
+    @property
+    def ray(self):
+        """
+        Every geometry built once into a `trimkit.RayScene` which
+        casts rays at every node where it currently is. Moving
+        nodes never rebuilds it; changing geometry does.
+
+        Returns
+        ---------
+        ray : trimesh.scene.queries.SceneRay
+          i.e. `ray.nodes[ray.intersect(origins, directions)[1]]`
+        """
+        ray = self._geometry_cache["ray"]
+        if ray is None:
+            try:
+                from .queries import SceneRay
+            except ImportError as E:
+                raise ImportError(
+                    "`Scene.ray` requires `pip install trimkit` (Python >= 3.12)"
+                ) from E
+
+            ray = SceneRay(self)
+            self._geometry_cache["ray"] = ray
+        return ray
 
     @caching.cache_decorator
     def identifier_hash(self) -> str:

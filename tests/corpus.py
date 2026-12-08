@@ -12,6 +12,7 @@ import sys
 import time
 from collections import defaultdict
 from dataclasses import asdict, dataclass
+from urllib.request import build_opener
 
 import numpy as np
 from pyinstrument import Profiler
@@ -199,7 +200,10 @@ def on_repo(
 
     # get a resolver for the specific commit
     repo = trimesh.resolvers.GithubResolver(
-        repo=repo, commit=commit, save="~/.trimesh-cache"
+        repo=repo,
+        commit=commit,
+        save="~/.trimesh-cache",
+        session=build_opener(),
     )
     # list file names in the repo we can load
     paths = [i for i in repo.keys() if i.lower().split(".")[-1] in available]
@@ -306,15 +310,16 @@ def compare_draco(
     rather than index-for-index, and faces only through summed area, since the
     encoder drops the degenerate triangles the originals are full of.
     """
-    try:
-        import DracoPy  # noqa: F401
-    except ImportError:
-        log.warning("no `DracoPy`: skipping draco corpus check")
+    if not (trimesh.util.has_module("trimkit") or trimesh.util.has_module("DracoPy")):
+        log.warning("no `trimkit` or `DracoPy`: skipping draco corpus check")
         return
     from scipy.spatial import cKDTree
 
     repo = trimesh.resolvers.GithubResolver(
-        repo=repo, commit=commit, save="~/.trimesh-cache"
+        repo=repo,
+        commit=commit,
+        save="~/.trimesh-cache",
+        session=build_opener(),
     )
     pairs = {
         k: k.replace("/glTF-Draco/", "/glTF/")

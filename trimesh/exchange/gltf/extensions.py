@@ -11,6 +11,7 @@ from typing import Any, Literal, TypeAlias, TypedDict
 
 import numpy as np
 
+from ... import util
 from ...constants import log
 from ...iteration import IndexedDict
 from ...typed import NDArray
@@ -301,6 +302,7 @@ def _texture_webp_source(context: TextureSourceContext) -> int | None:
     return context["data"].get("source")
 
 
+# DracoPy fallback through `draco_encode`: delete with its deprecation
 # the optional attributes draco can absorb, as
 # (glTF name, `DracoPy.encode` keyword, `DracoPy.AttributeType`)
 _draco_optional = (
@@ -439,3 +441,216 @@ def draco_encode(context: PrimitiveExportContext) -> bool | None:
         "attributes": absorbed,
     }
     return True
+
+
+def trimkit_draco_decode(primitives: list[dict], views: list) -> dict[int, NDArray]:
+    """
+    Decompress every draco primitive of a file with `trimkit` in one call.
+
+    Parameters
+    ----------
+    primitives
+      Every primitive of the file.
+    views
+      The bytes of every bufferView.
+
+    Returns
+    -------
+    decoded
+      The data of every accessor draco held, keyed by accessor index.
+    """
+    from trimkit.exchange import draco_decode
+
+    name = "KHR_draco_mesh_compression"
+    packed = [p for p in primitives if name in p.get("extensions", {})]
+    buffers = [views[p["extensions"][name]["bufferView"]] for p in packed]
+    decoded = {}
+    for primitive, (faces, values) in zip(packed, draco_decode(buffers)):
+        # the extension maps each glTF attribute name to a draco attribute id
+        ids, attributes = (
+            primitive["extensions"][name]["attributes"],
+            primitive["attributes"],
+        )
+        decoded.update(
+            {attributes[k]: values[i] for k, i in ids.items() if k in attributes}
+        )
+        # indices aren't an attribute so they're not in the extension mapping
+        if "indices" in primitive:
+            decoded[primitive["indices"]] = faces
+    return decoded
+
+
+def trimkit_draco_encode(context: PrimitiveExportContext) -> bool | None:
+    """
+    Compress a primitive's geometry into a single draco buffer with `trimkit`.
+
+    Every array in `arrays` it compresses is left by the exporter with no
+    `bufferView`, and returning `None` makes the exporter store them after
+    all, so a failure exports the primitive uncompressed.
+
+    Parameters
+    ----------
+    context
+      PrimitiveExportContext, whose `primitive` and `buffer_items` we mutate.
+
+    Returns
+    -------
+    compressed
+      True if the geometry is now inside a draco buffer, None if not.
+    """
+    from trimkit.exchange import DracoKind, draco_decode, draco_encode
+
+    from . import _buffer_append
+
+    primitive = context["primitive"]
+    attributes = primitive["attributes"]
+    arrays = context["arrays"]
+
+    # draco attribute `i` is `names[i]`, each a `DracoKind` by its name's
+    # prefix: anything the exporter stored itself, like a custom
+    # `_ATTRIBUTE`, is not in `arrays` and is not compressed
+    names = [
+        name
+        for name in ("POSITION", "COLOR_0", "TEXCOORD_0", "NORMAL")
+        if attributes.get(name) in arrays
+    ]
+    values = [arrays[attributes[name]] for name in names]
+    faces = arrays[primitive["indices"]].astype(np.int64)
+    # each kind's default bits: 14 for positions, which is what blender emits
+    buffer = draco_encode(
+        faces,
+        values,
+        np.array([DracoKind[name.split("_")[0]] for name in names], dtype=np.int64),
+    )
+
+    # decode what we just encoded to prove the round trip preserved our
+    # counts before we let the exporter skip storing the source.
+    # DO NOT remove this check: it is all that stands between a lossy encoder
+    # and silently corrupt geometry in the exported file.
+    ids = list(range(len(names)))
+    [(decoded_faces, decoded)] = draco_decode([buffer])
+    if len(decoded_faces) != len(faces) or [len(decoded[i]) for i in ids] != [
+        len(v) for v in values
+    ]:
+        log.warning("draco round trip changed the vertex count, not compressing")
+        return None
+
+    primitive.setdefault("extensions", {})["KHR_draco_mesh_compression"] = {
+        # identical geometry encodes identically so this dedupes for free
+        "bufferView": _buffer_append(context["buffer_items"], buffer),
+        "attributes": dict(zip(names, ids)),
+    }
+    return True
+
+
+# the glTF extensions holding bufferViews that `trimkit` decompresses
+_MESHOPT = ("EXT_meshopt_compression", "KHR_meshopt_compression")
+
+
+def trimkit_meshopt_decode(views: list[dict], buffers: list) -> dict[int, bytes]:
+    """
+    Decompress every meshopt bufferView of a file with `trimkit` in one call.
+
+    Parameters
+    ----------
+    views
+      Every bufferView of the file.
+    buffers
+      The bytes of every buffer.
+
+    Returns
+    -------
+    decoded
+      The bytes of every compressed bufferView, keyed by its index.
+    """
+    packed = {
+        index: view["extensions"][name]
+        for index, view in enumerate(views)
+        for name in _MESHOPT
+        if name in view.get("extensions", {})
+    }
+    if len(packed) == 0:
+        return {}
+    from trimkit.exchange import MeshoptFilter, MeshoptMode, meshopt_decode
+
+    decoded = meshopt_decode(
+        [
+            memoryview(buffers[e["buffer"]])[e.get("byteOffset", 0) :][: e["byteLength"]]
+            for e in packed.values()
+        ],
+        np.array(
+            [
+                [
+                    e["count"],
+                    e["byteStride"],
+                    MeshoptMode[e["mode"]],
+                    MeshoptFilter[e.get("filter", "NONE")],
+                ]
+                for e in packed.values()
+            ],
+            dtype=np.int64,
+        ),
+    )
+    return {index: data.tobytes() for index, data in zip(packed, decoded)}
+
+
+def trimkit_meshopt_encode(tree: dict, buffer_items: IndexedDict) -> dict[int, dict]:
+    """
+    Compress every bufferView an accessor reads with `trimkit` in one
+    call, replacing its bytes in `buffer_items`.
+
+    Parameters
+    ----------
+    tree
+      The glTF header, which is marked as requiring the extension.
+    buffer_items
+      The bytes of every bufferView, each exactly one accessor's rows.
+
+    Returns
+    -------
+    packed
+      The values of the extension for every bufferView, keyed by its index.
+    """
+    from trimkit.exchange import MeshoptMode, meshopt_encode
+
+    from . import _byte_pad
+
+    keys = list(buffer_items)
+    accessors = tree.get("accessors", [])
+    count = {a["bufferView"]: a["count"] for a in accessors if "bufferView" in a}
+    rows = [
+        np.frombuffer(buffer_items[keys[view]], dtype=np.uint8).reshape((c, -1))
+        for view, c in count.items()
+    ]
+    # the views that hold triangle indices: everything else is an attribute
+    triangles = [
+        accessors[p["indices"]].get("bufferView")
+        for m in tree.get("meshes", [])
+        for p in m["primitives"]
+        if "indices" in p
+    ]
+    modes = np.where(
+        np.isin(list(count), triangles), MeshoptMode.TRIANGLES, MeshoptMode.ATTRIBUTES
+    ).astype(np.int64)
+
+    packed = {}
+    for view, block, mode, data in zip(count, rows, modes, meshopt_encode(rows, modes)):
+        buffer_items[keys[view]] = _byte_pad(data)
+        packed[view] = {
+            "byteLength": len(data),
+            "byteStride": block.shape[1],
+            "count": len(block),
+            "mode": MeshoptMode(mode).name,
+        }
+    # a compressed view has no other copy so a loader must know the extension
+    for key in ("extensionsUsed", "extensionsRequired"):
+        tree[key] = sorted({*tree.get(key, []), _MESHOPT[0]})
+    return packed
+
+
+if util.has_module("trimkit"):
+    register_handler("KHR_draco_mesh_compression", scope="primitive_export")(
+        trimkit_draco_encode
+    )
+    # DracoPy fallback: delete with its deprecation
+    _handlers["primitive_preprocess"].pop("KHR_draco_mesh_compression")

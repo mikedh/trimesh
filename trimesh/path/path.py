@@ -46,7 +46,8 @@ from . import (
     simplify,
     traversal,
 )
-from .entities import Entity
+from .arc import arc_bounds
+from .entities import Arc, Entity
 from .exchange.export import export_path
 from .util import concatenate
 
@@ -334,13 +335,15 @@ class Path(parent.Geometry):
         # get the exact bounds of each entity
         # some entities (aka 3- point Arc) have bounds that can't
         # be generated from just bound box of vertices
-
-        points = np.array(
-            [e.bounds(self.vertices) for e in self.entities], dtype=np.float64
+        arcs = [e for e in self.entities if isinstance(e, Arc)]
+        points = np.vstack(
+            (
+                self.vertices[np.concatenate([e.points for e in self.entities])],
+                arc_bounds(
+                    self.vertices[[e.points for e in arcs]], [e.closed for e in arcs]
+                ).reshape((-1, self.vertices.shape[1])),
+            )
         )
-
-        # flatten bound extrema into (n, dimension) array
-        points = points.reshape((-1, self.vertices.shape[1]))
         # get the max and min of all bounds
         return np.array([points.min(axis=0), points.max(axis=0)], dtype=np.float64)
 

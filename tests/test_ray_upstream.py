@@ -2,11 +2,9 @@
 test_ray_upstream.py
 --------------------
 
-Regression tests for historical upstream bugs against the embree ray
-intersector. Each test reproduces one specific GitHub issue that was
-reported against the old embree2 / pyembree stack, and asserts the
-behaviour expected once trimesh is upgraded to `embreex>=4.4.0rc1`
-with `RTC_SCENE_ROBUST` as the default scene flag.
+Regression tests for historical upstream ray bugs, first reported
+against the old embree2 / pyembree stack, which every installed ray
+intersector from `generic.ray_engines` must pass.
 
 Each test's docstring links the originating issue. Where a test
 documents a known-unfixable limitation (float32 precision at huge
@@ -21,18 +19,12 @@ except BaseException:
     import generic as g
 
 import numpy as np
-import pytest
 
 import trimesh
 from trimesh.constants import log
 
-# Skip this whole module unless the embreex backend actually imports;
-# `pytest.importorskip` raises `Skipped` at collection time if the
-# import fails rather than returning a stub wrapper.
-ray_pyembree = pytest.importorskip("trimesh.ray.ray_pyembree")
 
-
-def test_issue_2504_duplicate_hits_small_scale():
+def issue_2504_duplicate_hits_small_scale(engine):
     """https://github.com/mikedh/trimesh/issues/2504
     `intersects_id(multiple_hits=True)` reported duplicate entry/exit
     points when the mesh was tiny relative to the ray origin distance;
@@ -40,7 +32,7 @@ def test_issue_2504_duplicate_hits_small_scale():
     # 1mm box with a ray origin 10m away — ratio 1e7 exposes the
     # float32-precision corner the original issue hit.
     mesh = trimesh.creation.box(extents=[1e-3, 1e-3, 1e-3])
-    mesh.ray = ray_pyembree.RayMeshIntersector(mesh, scale_to_box=False)
+    mesh.ray = engine(mesh)
 
     origins = np.array([[0.0, 0.0, 10000.0]])
     directions = np.array([[0.0, 0.0, -1.0]])
@@ -54,13 +46,13 @@ def test_issue_2504_duplicate_hits_small_scale():
     assert len(unique_locations) == 2
 
 
-def test_issue_2324_apply_scale_breaks_embree():
+def issue_2324_apply_scale_breaks_embree(engine):
     """https://github.com/mikedh/trimesh/issues/2324
     `mesh.apply_scale(1/64)` after construction caused embree to stop
     returning any hits on an otherwise trivial ray test."""
     mesh = trimesh.creation.box(extents=[64, 64, 64])
     mesh.apply_scale(1 / 64)  # collapses to a unit cube
-    mesh.ray = ray_pyembree.RayMeshIntersector(mesh, scale_to_box=False)
+    mesh.ray = engine(mesh)
 
     # ray from outside the box directly through the +x/+y face pair
     locations, index_ray, _index_tri = mesh.ray.intersects_location(
@@ -73,14 +65,14 @@ def test_issue_2324_apply_scale_breaks_embree():
     assert np.isclose(locations[0, 2], -0.5, atol=1e-6)
 
 
-def test_issue_1496_edge_vertex_hits_any_vs_id():
+def issue_1496_edge_vertex_hits_any_vs_id(engine):
     """https://github.com/mikedh/trimesh/issues/1496
     `intersects_any` and `intersects_id` disagreed for rays that pass
     through vertices or edges of the mesh — one backend culled the edge
     hit, the other didn't."""
     inner = trimesh.creation.box(extents=[40, 40, 40]).subdivide_to_size(20)
     outer = trimesh.creation.box(extents=[60, 60, 60]).subdivide_to_size(20)
-    inner.ray = ray_pyembree.RayMeshIntersector(inner)
+    inner.ray = engine(inner)
 
     # every ray from origin out through a vertex of the larger box
     # must pass through the smaller box as well
@@ -99,13 +91,13 @@ def test_issue_1496_edge_vertex_hits_any_vs_id():
     assert np.array_equal(any_hit, id_hit_mask)
 
 
-def test_issue_2317_robust_edge_hits():
+def issue_2317_robust_edge_hits(engine):
     """https://github.com/mikedh/trimesh/issues/2317
     Edge hits on axis-aligned geometry were unreliable without
     `RTC_SCENE_ROBUST` — rays grazing exactly along an edge would
     randomly miss."""
     box = trimesh.creation.box(extents=[2, 2, 2])
-    box.ray = ray_pyembree.RayMeshIntersector(box, scale_to_box=False)
+    box.ray = engine(box)
 
     # 4 z-parallel edges and 4 corners of the box; every ray passes
     # exactly through an edge or vertex of the mesh
@@ -127,12 +119,12 @@ def test_issue_2317_robust_edge_hits():
     assert box.ray.intersects_any(origins, directions).all()
 
 
-def test_issue_1362_many_rays_consistency():
+def issue_1362_many_rays_consistency(engine):
     """https://github.com/mikedh/trimesh/issues/1362
     Batched `intersects_any` with many rays disagreed with single-ray
     invocations, which made debugging reproductions a nightmare."""
     mesh = g.get_mesh("featuretype.STL")
-    mesh.ray = ray_pyembree.RayMeshIntersector(mesh)
+    mesh.ray = engine(mesh)
 
     # back every vertex off along its normal then cast back — each ray
     # must hit its origin vertex's face; a solid test of many rays
@@ -150,12 +142,12 @@ def test_issue_1362_many_rays_consistency():
     assert np.array_equal(batched, one_at_a_time)
 
 
-def test_issue_1898_locations_colinear_with_directions():
+def issue_1898_locations_colinear_with_directions(engine):
     """https://github.com/mikedh/trimesh/issues/1898
     Returned hit `locations` were not colinear with the casting ray —
     multi-hit advancement drifted off-axis in float32."""
     mesh = trimesh.creation.icosphere()
-    mesh.ray = ray_pyembree.RayMeshIntersector(mesh)
+    mesh.ray = engine(mesh)
 
     # rays fired from (0,0,-5) with small angular jitter — with a
     # unit-radius sphere at origin the half-angle to graze is ~11.3°,
@@ -179,12 +171,12 @@ def test_issue_1898_locations_colinear_with_directions():
     assert np.allclose(cross, 0, atol=1e-6)
 
 
-def test_issue_306_single_vs_batched_rays():
+def issue_306_single_vs_batched_rays(engine):
     """https://github.com/mikedh/trimesh/issues/306
     Casting a single ray in a batch returned a different location than
     casting the same ray on its own — the batched call lost precision."""
     mesh = trimesh.creation.icosphere(subdivisions=3)
-    mesh.ray = ray_pyembree.RayMeshIntersector(mesh)
+    mesh.ray = engine(mesh)
 
     # back off each vertex by epsilon along its normal, then cast back;
     # a batched call and a single-ray call on entry 0 must agree
@@ -201,12 +193,12 @@ def test_issue_306_single_vs_batched_rays():
     assert np.allclose(batched_loc[0], single_loc[0], atol=1e-5)
 
 
-def test_issue_93_triangle_index_correct_for_first_hit():
+def issue_93_triangle_index_correct_for_first_hit(engine):
     """https://github.com/mikedh/trimesh/issues/93
     `intersects_id(multiple_hits=False)` returned an arbitrary hit
     along the ray rather than the nearest one."""
     box = trimesh.creation.box(extents=[2, 2, 2])
-    box.ray = ray_pyembree.RayMeshIntersector(box)
+    box.ray = engine(box)
 
     # ray along +z starting far below the box; nearest face is z=-1
     origins = np.array([[0.0, 0.0, -15.0]])
@@ -279,7 +271,7 @@ def test_issue_545_contains_simple_sphere():
     assert not got[definitely_outside].any()
 
 
-def test_issue_48_large_coordinate_ray_offset():
+def issue_48_large_coordinate_ray_offset(engine):
     """https://github.com/mikedh/trimesh/issues/48
     At very large coordinates embree reports a false positive hit for a
     ray offset 0.01 away from a surface and pointing AWAY from the
@@ -303,7 +295,7 @@ def test_issue_48_large_coordinate_ray_offset():
         faces=np.array([[1, 0, 2], [1, 2, 3]]),
         process=False,
     )
-    mesh.ray = ray_pyembree.RayMeshIntersector(mesh, scale_to_box=False)
+    mesh.ray = engine(mesh)
 
     face_normal = trimesh.unitize(
         np.cross(
@@ -318,7 +310,7 @@ def test_issue_48_large_coordinate_ray_offset():
     # works correctly, so the workaround is to transform to a local
     # frame before casting
     unit_mesh = trimesh.creation.box(extents=[1, 1, 1])
-    unit_mesh.ray = ray_pyembree.RayMeshIntersector(unit_mesh, scale_to_box=False)
+    unit_mesh.ray = engine(unit_mesh)
     unit_origin = np.array([0.0, 0.0, 0.5 + 0.01])
     unit_normal = np.array([0.0, 0.0, 1.0])
     assert not unit_mesh.ray.intersects_any([unit_origin], [unit_normal])[0]
@@ -328,7 +320,7 @@ def test_issue_48_large_coordinate_ray_offset():
         log.debug("issue 48: false positive hit at large coordinates (known)")
 
 
-def test_issue_331_surface_origin_no_self_hit():
+def issue_331_surface_origin_no_self_hit(engine):
     """https://github.com/mikedh/trimesh/issues/331
     A ray whose origin lies exactly on the mesh surface and whose
     direction points outward reports a self-hit — embree reports an
@@ -340,7 +332,7 @@ def test_issue_331_surface_origin_no_self_hit():
     zero-offset case.
     """
     mesh = trimesh.creation.box()
-    mesh.ray = ray_pyembree.RayMeshIntersector(mesh)
+    mesh.ray = engine(mesh)
 
     surface_points, face_idx = trimesh.sample.sample_surface(mesh, 64, seed=0)
     outward_directions = mesh.face_normals[face_idx]
@@ -358,13 +350,13 @@ def test_issue_331_surface_origin_no_self_hit():
         )
 
 
-def test_issue_72_axis_aligned_voxel_hits():
+def issue_72_axis_aligned_voxel_hits(engine):
     """https://github.com/mikedh/trimesh/issues/72
     Voxelisation via axis-aligned rays left holes where rays grazed
     the grid diagonals — every ray strictly inside the box's XY cross
     section must hit."""
     box = trimesh.creation.box(extents=[2, 2, 2])
-    box.ray = ray_pyembree.RayMeshIntersector(box, scale_to_box=False)
+    box.ray = engine(box)
 
     # 40x40 grid of z-parallel rays confined to (-0.9, 0.9) in XY, so
     # every ray passes strictly through the interior of the box
@@ -375,27 +367,30 @@ def test_issue_72_axis_aligned_voxel_hits():
     assert box.ray.intersects_any(origins, directions).all()
 
 
-def test_issue_457_multihit_cylinder_count():
+def issue_457_multihit_cylinder_count(engine):
     """https://github.com/mikedh/trimesh/issues/457
     Multi-hit rays along the axis of a cylinder returned the wrong
     number of hits per ray — sometimes 1 or 3 when it should always
     be exactly 2 (entry + exit)."""
     mesh = trimesh.creation.cylinder(radius=1.0, height=4.0, sections=32)
-    mesh.ray = ray_pyembree.RayMeshIntersector(mesh, scale_to_box=False)
+    mesh.ray = engine(mesh)
 
     # 16x16 grid confined to (-0.6, 0.6): every ray enters the cylinder
     xy = np.linspace(-0.6, 0.6, 16)
     origins = np.array([[x, y, -5.0] for x in xy for y in xy])
     directions = np.tile([[0.0, 0.0, 1.0]], (len(origins), 1))
 
-    _tri, index_ray = mesh.ray.intersects_id(origins, directions, multiple_hits=True)
+    # counted by location so a hit on a shared edge counts once
+    _locations, index_ray, _tri = mesh.ray.intersects_location(
+        origins, directions, multiple_hits=True
+    )
 
     # histogram hits-per-ray; every ray must have exactly 2 hits
     hits_per_ray = np.bincount(index_ray, minlength=len(origins))
     assert (hits_per_ray == 2).all()
 
 
-def test_issue_1919_engines_agree_simple_mesh():
+def issue_1919_engines_agree_simple_mesh(engine):
     """https://github.com/mikedh/trimesh/issues/1919
     The embree and native (pure-Python) ray backends disagreed on
     `intersects_any` for random rays through a simple convex mesh."""
@@ -404,23 +399,20 @@ def test_issue_1919_engines_agree_simple_mesh():
     origins = (random.random((200, 3)) - 0.5) * 5
     directions = trimesh.unitize(random.random((200, 3)) - 0.5)
 
-    embree_hits = ray_pyembree.RayMeshIntersector(mesh).intersects_any(
-        origins, directions
-    )
     native_hits = trimesh.ray.ray_triangle.RayMeshIntersector(mesh).intersects_any(
         origins, directions
     )
+    hits = engine(mesh).intersects_any(origins, directions)
+    assert np.array_equal(hits, native_hits)
 
-    assert np.array_equal(embree_hits, native_hits)
 
-
-def test_issue_1180_first_hit_arrays_aligned():
+def issue_1180_first_hit_arrays_aligned(engine):
     """https://github.com/mikedh/trimesh/issues/1180
     `intersects_location(multiple_hits=False)` returned `locations`,
     `index_ray`, and `index_tri` arrays of different lengths at
     specific batch sizes — an off-by-one in the result concatenation."""
     mesh = trimesh.creation.icosphere(subdivisions=3)
-    mesh.ray = ray_pyembree.RayMeshIntersector(mesh)
+    mesh.ray = engine(mesh)
 
     # the reporter specifically called out sizes near 1024 * 512 = 524288;
     # we scale down to keep CI fast but cover the 1024 boundary
@@ -455,7 +447,7 @@ def test_issue_1786_contains_stable_over_many_calls():
         assert np.array_equal(mesh.contains(points), first)
 
 
-def test_issue_2462_coplanar_ray_no_error():
+def issue_2462_coplanar_ray_no_error(engine):
     """https://github.com/mikedh/trimesh/issues/2462
     A ray coplanar with a flat mesh previously crashed embree on a
     shape-mismatch assertion; the expected behaviour is that it
@@ -469,7 +461,7 @@ def test_issue_2462_coplanar_ray_no_error():
         faces=np.array([[0, 1, 2], [0, 2, 3]]),
         process=False,
     )
-    rect.ray = ray_pyembree.RayMeshIntersector(rect)
+    rect.ray = engine(rect)
 
     # ray along +x at y=0.1, z=0 — coplanar with the rectangle
     locations, index_ray, index_tri = rect.ray.intersects_location(
@@ -480,3 +472,28 @@ def test_issue_2462_coplanar_ray_no_error():
     assert locations.shape == (0, 3)
     assert len(index_ray) == 0
     assert len(index_tri) == 0
+
+
+def test_upstream_issues():
+    # every regression above which takes an engine, against every
+    # installed ray intersector
+    checks = [
+        issue_2504_duplicate_hits_small_scale,
+        issue_2324_apply_scale_breaks_embree,
+        issue_1496_edge_vertex_hits_any_vs_id,
+        issue_2317_robust_edge_hits,
+        issue_1362_many_rays_consistency,
+        issue_1898_locations_colinear_with_directions,
+        issue_306_single_vs_batched_rays,
+        issue_93_triangle_index_correct_for_first_hit,
+        issue_48_large_coordinate_ray_offset,
+        issue_331_surface_origin_no_self_hit,
+        issue_72_axis_aligned_voxel_hits,
+        issue_457_multihit_cylinder_count,
+        issue_1919_engines_agree_simple_mesh,
+        issue_1180_first_hit_arrays_aligned,
+        issue_2462_coplanar_ray_no_error,
+    ]
+    for check in checks:
+        for engine, _ in g.ray_engines():
+            check(engine)

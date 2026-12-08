@@ -77,11 +77,6 @@ except BaseException as E:
     Image = ExceptionWrapper(E)
 
 try:
-    from rtree.index import Index
-except BaseException as E:
-    Index = ExceptionWrapper(E)
-
-try:
     from .path import Path2D, Path3D
 except BaseException as E:
     Path2D = ExceptionWrapper(E)
@@ -152,9 +147,9 @@ class Trimesh(Geometry3D):
           If True, meshes with vertex normals will have
           vertices merged ignoring different normals
         use_embree : bool
-          If True try to use pyembree raytracer.
-          If pyembree is not available it will automatically fall
-          back to a much slower rtree/numpy implementation
+          If True use the fastest raytracer installed: `trimkit`,
+          then `embreex`, falling back to a much
+          slower numpy implementation
         initial_cache : dict
           A way to pass things to the cache in case expensive
           things were calculated before creating the mesh object.
@@ -216,10 +211,14 @@ class Trimesh(Geometry3D):
         if vertex_normals is not None:
             self.vertex_normals = vertex_normals
 
-        # embree is a much, much faster raytracer written by Intel
-        # if you have pyembree installed you should use it
-        # although both raytracers were designed to have a common API
-        if ray.has_embree and use_embree:
+        # trimkit is a much, much faster raytracer and every
+        # intersector shares the `intersects_*` API of `ray.parent`
+        if use_embree and util.has_module("trimkit"):
+            from .scene.queries import MeshRay
+
+            self.ray = MeshRay(self)
+        elif ray.has_embree and use_embree:
+            # embreex fallback: delete with its deprecation
             self.ray = ray.ray_pyembree.RayMeshIntersector(self)
         else:
             # create a ray-mesh query object for the current mesh
@@ -895,14 +894,15 @@ class Trimesh(Geometry3D):
         return self.vertices.view(np.ndarray)[self.faces]
 
     @cache_decorator
-    def triangles_tree(self) -> Index:
+    def triangles_tree(self):
         """
         An R-tree containing each face of the mesh.
 
         Returns
         ----------
-        tree : rtree.index
+        tree : trimkit.Boxes or rtree.index.Index
           Each triangle in self.faces has a rectangular cell
+          queried with `tree.intersection(bounds)`
         """
         return triangles.bounds_tree(self.triangles)
 
@@ -2458,7 +2458,7 @@ class Trimesh(Geometry3D):
         may be split into as many as necessary by the unwrapping
         algorithm, depending on how many uv maps they appear in.
 
-        Requires `pip install xatlas`
+        Requires `trimkit` or `pip install xatlas`
 
         Parameters
         ------------
@@ -2470,9 +2470,17 @@ class Trimesh(Geometry3D):
         unwrapped : trimesh.Trimesh
           Mesh with unwrapped uv coordinates
         """
-        import xatlas
+        if util.has_module("trimkit"):
+            from trimkit import parametrize
 
-        vmap, faces, uv = xatlas.parametrize(self.vertices, self.faces)
+            vmap, faces, uv = parametrize(
+                self.vertices.view(np.ndarray), self.faces.view(np.ndarray)
+            )
+        else:
+            # xatlas fallback: delete with its deprecation
+            import xatlas
+
+            vmap, faces, uv = xatlas.parametrize(self.vertices, self.faces)
 
         result = Trimesh(
             vertices=self.vertices[vmap],
@@ -2724,7 +2732,8 @@ class Trimesh(Geometry3D):
         aggression: Integer | None = None,
     ) -> "Trimesh":
         """
-        A thin wrapper around `pip install fast-simplification`.
+        Collapse edges by quadric error with `trimkit.simplify` where
+        installed, otherwise `pip install fast-simplification`.
 
         Parameters
         -----------
@@ -2738,12 +2747,25 @@ class Trimesh(Geometry3D):
         aggression
           An integer between `0` and `10`, the scale being roughly
           `0` is "slow and good" and `10` being "fast and bad."
+          Only used by `fast_simplification`.
 
         Returns
         ---------
         simple : trimesh.Trimesh
           Simplified version of mesh.
         """
+        if util.has_module("trimkit"):
+            from trimkit import simplify
+
+            if face_count is None:
+                # `percent` is the fraction of faces to remove
+                face_count = round(len(self.faces) * (1.0 - percent))
+            vertices, faces, _ = simplify(
+                self.vertices.view(np.ndarray), self.faces.view(np.ndarray), face_count
+            )
+            return Trimesh(vertices=vertices, faces=faces)
+
+        # fast_simplification fallback: delete with its deprecation
         from fast_simplification import simplify
 
         # create keyword arguments as dict so we can filter out `None`
@@ -3263,13 +3285,13 @@ class Trimesh(Geometry3D):
         return degree
 
     @cache_decorator
-    def face_adjacency_tree(self) -> Index:
+    def face_adjacency_tree(self):
         """
         An R-tree of face adjacencies.
 
         Returns
         --------
-        tree
+        tree : trimkit.Boxes or rtree.index.Index
           Where each edge in self.face_adjacency has a
           rectangular cell
         """

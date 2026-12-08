@@ -1,7 +1,9 @@
 import collections
+import warnings
 
 import numpy as np
 
+from . import util
 from .typed import Hashable
 
 try:
@@ -184,12 +186,24 @@ class DistanceData:
 class CollisionManager:
     """
     A mesh-mesh collision manager.
+
+    .. deprecated::
+      `trimesh.collision` will be removed in May 2029: use `Scene.collision`
+      with `trimkit` installed, see `docs/content/upgrading.md`.
     """
 
     def __init__(self):
         """
         Initialize a mesh-mesh collision manager.
         """
+        # only warn where the replacement works: no trimkit, no warning
+        if util.has_module("trimkit"):
+            warnings.warn(
+                "`trimesh.collision` DEPRECATED FOR REMOVAL MAY 2029: "
+                + "use `Scene.collision`",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
         if fcl is None:
             raise ValueError("No FCL Available! Please install the python-fcl library")
         # {name: {geom:, obj}}

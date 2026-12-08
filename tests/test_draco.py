@@ -2,8 +2,8 @@
 test_draco.py
 -------------
 
-Check `KHR_draco_mesh_compression` in GLTF, which needs `DracoPy`
-from the `test_more` extra.
+Check `KHR_draco_mesh_compression` in GLTF, which needs `trimkit`
+or `DracoPy` from the `test_more` extra, and `EXT_meshopt_compression`.
 """
 
 from importlib.util import find_spec
@@ -15,7 +15,10 @@ except BaseException:
     import generic as g
     from test_gltf import validate_glb
 
-needs_draco = g.pytest.mark.skipif(find_spec("DracoPy") is None, reason="no `DracoPy`")
+needs_draco = g.pytest.mark.skipif(
+    find_spec("trimkit") is None and find_spec("DracoPy") is None,
+    reason="no `trimkit` or `DracoPy`",
+)
 # pin `include_normals` so nothing depends on what happens to be cached
 kwargs = {"file_type": "glb", "include_normals": True}
 
@@ -87,7 +90,11 @@ def test_export():
     # with `box` and the `_Custom` draco can't absorb must not be among them
     assert len(absorbed(tree)) == 8
 
-    reloaded = g.trimesh.load_scene(g.trimesh.util.wrap_as_stream(blob), file_type="glb")
+    # a file that decoded must not warn that it didn't
+    with g.unittest.TestCase().assertNoLogs("trimesh", level="WARNING"):
+        reloaded = g.trimesh.load_scene(
+            g.trimesh.util.wrap_as_stream(blob), file_type="glb"
+        )
     error = {
         name: g.np.abs(mesh.vertices - scene.geometry[name].vertices).max()
         for name, mesh in reloaded.geometry.items()
@@ -143,7 +150,44 @@ def test_unavailable():
     assert reloaded.geometry["fuze"].visual.material.baseColorTexture is not None
 
 
+def test_meshopt():
+    # meshopt is lossless: a compressed export is smaller, passes the
+    # validator, requires the extension, and loads as exactly what a plain
+    # export loads as, with each triangle free to start at any of its vertices
+    if not g.trimesh.util.has_module("trimkit"):
+        return
+    for name in ["fuze.obj", "cycloidal.3DXML", "CesiumMilkTruck.glb"]:
+        scene = g.trimesh.Scene(g.get_mesh(name))
+        plain, _ = export(scene)
+        blob, tree = export(scene, extension_meshopt=True)
+        validate_glb(blob, name=name)
+        assert len(blob) < len(plain)
+        assert "EXT_meshopt_compression" in tree["extensionsRequired"]
+        # indices are compressed as triangles and everything else as attributes
+        modes = [
+            v["extensions"]["EXT_meshopt_compression"]["mode"]
+            for v in tree["bufferViews"]
+            if "extensions" in v
+        ]
+        assert {"TRIANGLES", "ATTRIBUTES"} == set(modes)
+        expected, loaded = (
+            g.trimesh.load_scene(g.trimesh.util.wrap_as_stream(data), file_type="glb")
+            for data in (plain, blob)
+        )
+        for key, mesh in expected.geometry.items():
+            other = loaded.geometry[key]
+            assert g.np.array_equal(other.vertices, mesh.vertices)
+            assert g.np.array_equal(other.vertex_normals, mesh.vertex_normals)
+            assert g.np.array_equal(
+                g.np.sort(other.faces, axis=1), g.np.sort(mesh.faces, axis=1)
+            )
+            assert g.np.isclose(other.volume, mesh.volume, rtol=1e-12)
+            if mesh.visual.kind == "texture" and mesh.visual.uv is not None:
+                assert g.np.array_equal(other.visual.uv, mesh.visual.uv)
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     test_export()
     test_unavailable()
+    test_meshopt()
