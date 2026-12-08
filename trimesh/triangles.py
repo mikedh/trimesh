@@ -245,11 +245,18 @@ def mass_properties(
     if not util.is_shape(triangles, (-1, 3, 3)):
         raise ValueError("Triangles must be (n, 3, 3)!")
 
-    center = np.zeros(3)
+    # we are going to offset to a local translation
+    # so if this input set is transformed far from the
+    # origin we don't get catastrophic cancellation
+    # this should be good for scales up to 1e60
+    offset = np.zeros(3)
     if center_mass is None:
-        # moments far from the origin cancel catastrophically so shift near it
-        center = triangles[:, 0].mean(axis=0)
-        triangles = triangles - center
+        # use a sampling-based approach to find an offset for
+        # stability that is the center of the AABB of 10 triangles
+        # in the mesh, so we don't eat an expensive giant `mean`
+        sample = triangles[:: len(triangles) // 10 + 1].reshape((-1, 3))
+        offset = (sample.min(axis=0) + sample.max(axis=0)) / 2.0
+        triangles = triangles - offset
     if crosses is None:
         crosses = cross(triangles)
     if density is None:
@@ -300,7 +307,7 @@ def mass_properties(
         density=density,
         mass=density * volume,
         volume=volume,
-        center_mass=center_mass + center,
+        center_mass=center_mass + offset,
     )
 
     if skip_inertia:
