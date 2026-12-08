@@ -455,6 +455,8 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
         chunk = blob[index]
         # the string representing entity type
         entity_type = chunk[0][1]
+        # vertices before this entity, to mirror any it adds
+        start = len(vertices)
 
         # if we are referencing a block or insert by name make
         # sure the name key is in the original case vs upper-case
@@ -530,6 +532,11 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
             loader(entity_data)
         elif entity_type != "ENTITIES":
             unsupported[entity_type] += 1
+        # these are in the OCS: an extrusion with negative Z mirrors X
+        if entity_type in ("ARC", "CIRCLE", "LWPOLYLINE", "TEXT") and any(
+            chunk[chunk[:, 0] == "230", 1].astype(np.float64) < 0
+        ):
+            vertices[start:] = np.reshape(vertices[start:], (-1, 2)) * [-1, 1]
     if len(unsupported) > 0:
         log.debug(
             "skipping dxf entities: {}".format(
