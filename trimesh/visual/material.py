@@ -10,7 +10,7 @@ import copy
 
 import numpy as np
 
-from .. import exceptions, util
+from .. import caching, exceptions, util
 from ..constants import tol
 from ..typed import Integer, NDArray
 from . import color
@@ -300,6 +300,27 @@ class MultiMaterial(Material):
         return self.materials[idx]
 
 
+class _MaterialField:
+    """A fixed material slot. Colors and textures may be edited in place."""
+
+    __slots__ = ("value",)
+
+    def __init__(self):
+        self.value = None
+
+    def __hash__(self):
+        value = self.value
+        if value is None or isinstance(value, str):
+            return hash(value)
+        if hasattr(value, "mode"):
+            # Palette and color-key transparency are not part of the pixel buffer.
+            if value.mode in {"P", "PA"} or "transparency" in value.info:
+                value = value.convert("RGBA")
+            return hash((value.mode, value.size, value.tobytes()))
+        array = np.asarray(value)
+        return hash((array.dtype.str, array.shape, array.tobytes()))
+
+
 class PBRMaterial(Material):
     """
     Create a material for physically based rendering as
@@ -308,6 +329,19 @@ class PBRMaterial(Material):
 
     Parameters with `Texture` in them must be PIL.Image objects
     """
+
+    _scalars = ("metallicFactor", "roughnessFactor", "alphaCutoff", "doubleSided")
+    _fields = (
+        "name",
+        "alphaMode",
+        "emissiveFactor",
+        "baseColorFactor",
+        "normalTexture",
+        "emissiveTexture",
+        "occlusionTexture",
+        "baseColorTexture",
+        "metallicRoughnessTexture",
+    )
 
     def __init__(
         self,
@@ -326,8 +360,11 @@ class PBRMaterial(Material):
         alphaCutoff=None,
         **kwargs,
     ):
-        # store values in an internal dict
-        self._data = {}
+        self._data = caching.DataStore()
+        # Each scalar has a fixed row containing (present, value).
+        self._data["scalars"] = np.zeros((len(self._scalars), 2))
+        for key in self._fields:
+            self._data[key] = _MaterialField()
 
         # (3,) float
         self.emissiveFactor = emissiveFactor
@@ -358,6 +395,28 @@ class PBRMaterial(Material):
                 "unsupported material keys: {}".format(", ".join(kwargs.keys()))
             )
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if isinstance(self._data, dict):
+            # Older pickles only stored properties that were set.
+            properties = {"doubleSided": None, **self._data}
+            PBRMaterial.__init__(self, **properties)
+
+    def _get_scalar(self, key):
+        scalars = self._data["scalars"]
+        index = self._scalars.index(key)
+        if scalars[index, 0]:
+            value = scalars[index, 1]
+            return bool(value) if key == "doubleSided" else float(value)
+        return None
+
+    def _set_scalar(self, key, value):
+        if value is None:
+            row = (False, 0.0)
+        else:
+            row = (True, bool(value) if key == "doubleSided" else float(value))
+        self._data["scalars"][self._scalars.index(key)] = row
+
     @property
     def emissiveFactor(self):
         """
@@ -371,19 +430,19 @@ class PBRMaterial(Material):
            Ech element in the array MUST be greater than
            or equal to 0 and less than or equal to 1.
         """
-        return self._data.get("emissiveFactor")
+        return self._data["emissiveFactor"].value
 
     @emissiveFactor.setter
     def emissiveFactor(self, value):
         if value is None:
             # passing none effectively removes value
-            self._data.pop("emissiveFactor", None)
+            self._data["emissiveFactor"].value = None
         else:
             # non-None values must be a floating point
             emissive = np.array(value, dtype=np.float64).reshape(3)
             if emissive.min() < -_eps:
                 raise ValueError("all factors must be greater than 0.0")
-            self._data["emissiveFactor"] = emissive
+            self._data["emissiveFactor"].value = emissive
 
     @property
     def alphaMode(self):
@@ -397,19 +456,15 @@ class PBRMaterial(Material):
         alphaMode : str
           One of 'OPAQUE', 'MASK', 'BLEND'
         """
-        return self._data.get("alphaMode")
+        return self._data["alphaMode"].value
 
     @alphaMode.setter
     def alphaMode(self, value):
-        if value is None:
-            # passing none effectively removes value
-            self._data.pop("alphaMode", None)
-        else:
-            # non-None values must be one of three values
+        if value is not None:
             value = str(value).upper().strip()
             if value not in ["OPAQUE", "MASK", "BLEND"]:
                 raise ValueError("incorrect alphaMode: %s", value)
-            self._data["alphaMode"] = value
+        self._data["alphaMode"].value = value
 
     @property
     def alphaCutoff(self):
@@ -427,15 +482,11 @@ class PBRMaterial(Material):
         alphaCutoff : float
           Value of cutoff.
         """
-        return self._data.get("alphaCutoff")
+        return self._get_scalar("alphaCutoff")
 
     @alphaCutoff.setter
     def alphaCutoff(self, value):
-        if value is None:
-            # passing none effectively removes value
-            self._data.pop("alphaCutoff", None)
-        else:
-            self._data["alphaCutoff"] = float(value)
+        self._set_scalar("alphaCutoff", value)
 
     @property
     def doubleSided(self):
@@ -447,15 +498,11 @@ class PBRMaterial(Material):
         doubleSided : bool
           Specifies whether the material is double sided.
         """
-        return self._data.get("doubleSided")
+        return self._get_scalar("doubleSided")
 
     @doubleSided.setter
     def doubleSided(self, value):
-        if value is None:
-            # passing none effectively removes value
-            self._data.pop("doubleSided", None)
-        else:
-            self._data["doubleSided"] = bool(value)
+        self._set_scalar("doubleSided", value)
 
     @property
     def metallicFactor(self):
@@ -470,15 +517,11 @@ class PBRMaterial(Material):
         metallicFactor : float
           How metally is the material
         """
-        return self._data.get("metallicFactor")
+        return self._get_scalar("metallicFactor")
 
     @metallicFactor.setter
     def metallicFactor(self, value):
-        if value is None:
-            # passing none effectively removes value
-            self._data.pop("metallicFactor", None)
-        else:
-            self._data["metallicFactor"] = float(value)
+        self._set_scalar("metallicFactor", value)
 
     @property
     def roughnessFactor(self):
@@ -492,15 +535,11 @@ class PBRMaterial(Material):
         roughnessFactor : float
           Roughness of material.
         """
-        return self._data.get("roughnessFactor")
+        return self._get_scalar("roughnessFactor")
 
     @roughnessFactor.setter
     def roughnessFactor(self, value):
-        if value is None:
-            # passing none effectively removes value
-            self._data.pop("roughnessFactor", None)
-        else:
-            self._data["roughnessFactor"] = float(value)
+        self._set_scalar("roughnessFactor", value)
 
     @property
     def baseColorFactor(self):
@@ -514,16 +553,13 @@ class PBRMaterial(Material):
         color : (4,) uint8
           RGBA color
         """
-        return self._data.get("baseColorFactor")
+        return self._data["baseColorFactor"].value
 
     @baseColorFactor.setter
     def baseColorFactor(self, value):
-        if value is None:
-            # passing none effectively removes value
-            self._data.pop("baseColorFactor", None)
-        else:
-            # non-None values must be RGBA color
-            self._data["baseColorFactor"] = color.to_rgba(value)
+        self._data["baseColorFactor"].value = (
+            None if value is None else color.to_rgba(value)
+        )
 
     @property
     def normalTexture(self):
@@ -535,15 +571,11 @@ class PBRMaterial(Material):
         image : PIL.Image
           Normal texture.
         """
-        return self._data.get("normalTexture")
+        return self._data["normalTexture"].value
 
     @normalTexture.setter
     def normalTexture(self, value):
-        if value is None:
-            # passing none effectively removes value
-            self._data.pop("normalTexture", None)
-        else:
-            self._data["normalTexture"] = value
+        self._data["normalTexture"].value = value
 
     @property
     def emissiveTexture(self):
@@ -555,15 +587,11 @@ class PBRMaterial(Material):
         image : PIL.Image
           Emissive texture.
         """
-        return self._data.get("emissiveTexture")
+        return self._data["emissiveTexture"].value
 
     @emissiveTexture.setter
     def emissiveTexture(self, value):
-        if value is None:
-            # passing none effectively removes value
-            self._data.pop("emissiveTexture", None)
-        else:
-            self._data["emissiveTexture"] = value
+        self._data["emissiveTexture"].value = value
 
     @property
     def occlusionTexture(self):
@@ -575,15 +603,11 @@ class PBRMaterial(Material):
         image : PIL.Image
           Occlusion texture.
         """
-        return self._data.get("occlusionTexture")
+        return self._data["occlusionTexture"].value
 
     @occlusionTexture.setter
     def occlusionTexture(self, value):
-        if value is None:
-            # passing none effectively removes value
-            self._data.pop("occlusionTexture", None)
-        else:
-            self._data["occlusionTexture"] = value
+        self._data["occlusionTexture"].value = value
 
     @property
     def baseColorTexture(self):
@@ -595,16 +619,11 @@ class PBRMaterial(Material):
         image : PIL.Image
           Color texture.
         """
-        return self._data.get("baseColorTexture")
+        return self._data["baseColorTexture"].value
 
     @baseColorTexture.setter
     def baseColorTexture(self, value):
-        if value is None:
-            # passing none effectively removes value
-            self._data.pop("baseColorTexture", None)
-        else:
-            # non-None values must be RGBA color
-            self._data["baseColorTexture"] = value
+        self._data["baseColorTexture"].value = value
 
     @property
     def metallicRoughnessTexture(self):
@@ -616,35 +635,26 @@ class PBRMaterial(Material):
         image : PIL.Image
           Metallic-roughness texture.
         """
-        return self._data.get("metallicRoughnessTexture")
+        return self._data["metallicRoughnessTexture"].value
 
     @metallicRoughnessTexture.setter
     def metallicRoughnessTexture(self, value):
-        if value is None:
-            # passing none effectively removes value
-            self._data.pop("metallicRoughnessTexture", None)
-        else:
-            self._data["metallicRoughnessTexture"] = value
+        self._data["metallicRoughnessTexture"].value = value
 
     @property
     def name(self):
-        return self._data.get("name")
+        return self._data["name"].value
 
     @name.setter
     def name(self, value):
-        if value is None:
-            # passing none effectively removes value
-            self._data.pop("name", None)
-        else:
-            self._data["name"] = value
+        self._data["name"].value = value
 
     def copy(self):
         # doing a straight deepcopy fails due to PIL images
         kwargs = {}
         # collect stored values as kwargs
-        for k, v in self._data.items():
-            if v is None:
-                continue
+        for k in (*self._scalars, *self._fields):
+            v = getattr(self, k)
             if hasattr(v, "copy"):
                 # use an objects explicit copy if available
                 kwargs[k] = v.copy()
@@ -719,24 +729,7 @@ class PBRMaterial(Material):
         hash : int
           Hash of image and parameters
         """
-        fields = []
-        for key, value in sorted(self._data.items()):
-            # Indexed colors and color-key transparency live outside the pixel array.
-            if hasattr(value, "mode") and (
-                value.mode in {"P", "PA"} or "transparency" in value.info
-            ):
-                value = value.convert("RGBA")
-            array = np.asarray(value)
-            fields.append(
-                (
-                    key,
-                    getattr(value, "mode", None),
-                    array.shape,
-                    array.dtype.str,
-                    hash(array.tobytes()),
-                )
-            )
-        return hash(tuple(fields))
+        return hash(self._data)
 
 
 def empty_material(color: NDArray[np.uint8] | None = None) -> SimpleMaterial:
