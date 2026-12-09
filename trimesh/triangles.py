@@ -250,7 +250,7 @@ def mass_properties(
     # origin we don't get catastrophic cancellation
     # this should be good for scales up to 1e60
     offset = np.zeros(3)
-    if center_mass is None:
+    if center_mass is None and len(triangles) > 0:
         # use a sampling-based approach to find an offset for
         # stability that is the center of the AABB of 10 triangles
         # in the mesh, so we don't eat an expensive giant `mean`

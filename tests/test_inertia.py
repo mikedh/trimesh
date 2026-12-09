@@ -595,6 +595,26 @@ def test_mass_against_solidworks():
                 assert g.np.allclose(calc[key], truth[key], atol=1e-2)
 
 
+@g.pytest.mark.parametrize("skip_inertia", [False, True])
+def test_empty_mass_properties(skip_inertia):
+    # Empty meshes have zero mass/volume and an undefined center and inertia.
+    with g.np.errstate(invalid="ignore"):
+        result = g.trimesh.triangles.mass_properties(
+            g.np.zeros((0, 3, 3)), skip_inertia=skip_inertia
+        )
+        mesh_result = g.trimesh.Trimesh().mass_properties
+    for properties in (result, mesh_result):
+        assert properties.mass == properties.volume == 0.0
+        assert properties.center_mass.shape == (3,)
+        assert g.np.isnan(properties.center_mass).all()
+    if skip_inertia:
+        assert result.inertia is None
+    else:
+        assert result.inertia.shape == (3, 3)
+        assert g.np.isnan(result.inertia).all()
+    assert g.np.isnan(mesh_result.inertia).all()
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     test_mass_against_solidworks()
