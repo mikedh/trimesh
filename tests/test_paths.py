@@ -11,6 +11,10 @@ def test_discrete():
 
         g.check_path2D(d)
 
+        # vectorized path bounds match the union of every entity's exact bounds
+        entity = g.np.vstack([e.bounds(d.vertices) for e in d.entities])
+        assert g.np.array_equal(d.bounds, [entity.min(axis=0), entity.max(axis=0)])
+
         # make sure various methods return
         # basically the same bounds
         atol = d.scale / 1000
