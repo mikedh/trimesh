@@ -54,6 +54,15 @@ class NSphereTest(g.unittest.TestCase):
         C, R = g.trimesh.nsphere.minimum_nsphere(cap)
         assert g.np.allclose(C, [0, 0, 0.5]) and g.np.allclose(R, x)
 
+        # flat elongated clouds make the gram system ill conditioned, the
+        # sphere returned must still contain every point
+        with g.RandomSeed() as r:
+            for extent in [(3000, 1, 3000), (1000, 2, 1000)]:
+                for _i in range(20):
+                    points = (r.random((200, 3)) - 0.5) * extent
+                    C, R = g.trimesh.nsphere.minimum_nsphere(points)
+                    assert g.np.linalg.norm(points - C, axis=1).max() < R * (1 + 1e-9)
+
         def brute(points):
             # smallest sphere through any 2 to d + 1 points that
             # contains every point, checked by exhaustive search

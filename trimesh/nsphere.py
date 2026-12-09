@@ -53,7 +53,7 @@ def minimum_nsphere(obj):
     # we are scaling the mesh to a unit cube
     # this used to pass qhull_options 'QbB' to Voronoi however this had a bug somewhere
     # to avoid this we scale to a unit cube ourselves inside this function
-    points_origin = points.min(axis=0)
+    points_origin = (points.min(axis=0) + points.max(axis=0)) / 2
     points_scale = np.ptp(points, axis=0).min()
     points = (points - points_origin) / points_scale
 
@@ -98,15 +98,14 @@ def minimum_nsphere(obj):
     dist = np.where(
         mask, np.linalg.norm(center[:, :, None] - tri[:, None], axis=3), np.nan
     )
-    valid = (weight > -1e-9).all(axis=2) & (
-        np.nanmax(dist, 2) - np.nanmin(dist, 2) < 1e-9
-    )
-    i, j = np.unravel_index(
-        np.argmax(np.where(valid, np.nanmax(dist, 2), -1)), valid.shape
-    )
-    return center[i, j] * points_scale + points_origin, np.nanmax(
-        dist[i, j]
-    ) * points_scale
+    # tolerances are relative: the gram system is ill conditioned for flat or
+    # elongated input, so equal distances only hold to a few digits there
+    far = np.nanmax(dist, 2)
+    valid = (weight > -1e-7).all(axis=2) & (far - np.nanmin(dist, 2) < 1e-7 * far)
+    i, j = np.unravel_index(np.argmax(np.where(valid, far, -1)), valid.shape)
+    # the radius may never be smaller than the distance to the furthest point
+    radius = max(far[i, j], np.linalg.norm(points - center[i, j], axis=1).max())
+    return center[i, j] * points_scale + points_origin, radius * points_scale
 
 
 def fit_nsphere(points, prior=None):
