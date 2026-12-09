@@ -151,6 +151,101 @@ class TrianglesTest(g.unittest.TestCase):
             closest = g.trimesh.triangles.closest_point(triangles, points)
         g.np.testing.assert_allclose(closest, expected)
 
+    def test_closest_scale_invariance(self):
+        # Equilateral triangle with query directly above centroid:
+        # must remain invariant across sub-millimeter through kilometer scales.
+        for scale in (1e-6, 5e-4, 1e-2, 1.0, 1e3):
+            tri = g.np.array(
+                [
+                    [
+                        [0.0, 0.0, 0.0],
+                        [scale, 0.0, 0.0],
+                        [0.5 * scale, g.np.sqrt(3.0) * 0.5 * scale, 0.0],
+                    ]
+                ],
+                dtype=g.np.float64,
+            )
+            centroid = tri[0].mean(axis=0)
+            pt = g.np.array([centroid + g.np.array([0.0, 0.0, scale])])
+            with g.np.errstate(divide="raise", invalid="raise"):
+                cp = g.trimesh.triangles.closest_point(tri, pt)
+            g.np.testing.assert_allclose(cp[0], centroid, rtol=1e-12, atol=1e-12 * scale)
+            bary = points_to_barycentric(tri, cp, method="cross")[0]
+            g.np.testing.assert_allclose(bary, [1.0 / 3.0] * 3, atol=1e-12)
+
+        # Random triangles across all Voronoi regions must scale linearly.
+        with g.RandomSeed(42) as rng:
+            tris = rng.normal(size=(500, 3, 3))
+            pts = rng.normal(scale=1.5, size=(500, 3))
+        ref = g.trimesh.triangles.closest_point(tris, pts)
+        for scale in (1e-6, 1e-4, 1e-2, 1e3):
+            with g.np.errstate(divide="raise", invalid="raise"):
+                scaled = g.trimesh.triangles.closest_point(tris * scale, pts * scale)
+            g.np.testing.assert_allclose(scaled / scale, ref, rtol=1e-11, atol=1e-11)
+
+    def test_closest_no_extrapolation_outside_triangle(self):
+        # Regression: absolute tol.zero on L^2 / L^4 terms previously extrapolated
+        # past vertex B (barycentric v = 1.02117 > 1.0, strictly outside triangle).
+        tri = g.np.array(
+            [[[0.0, 0.0, 0.0], [1e-6, 0.0, 0.0], [0.5e-6, 1e-4, 0.0]]],
+            dtype=g.np.float64,
+        )
+        pt = g.np.array([[1.02117e-6, 1e-6, 0.0]], dtype=g.np.float64)
+        with g.np.errstate(divide="raise", invalid="raise"):
+            cp = g.trimesh.triangles.closest_point(tri, pt)
+        bary = points_to_barycentric(tri, cp, method="cross")[0]
+        assert g.np.all(bary >= -1e-12) and g.np.all(bary <= 1.0 + 1e-12)
+        g.np.testing.assert_allclose(bary.sum(), 1.0, atol=1e-12)
+
+        # Random sub-millimeter and high-aspect-ratio sliver triangles:
+        # every returned point must remain inside the closed triangle.
+        with g.RandomSeed(7) as rng:
+            for scale, ratio in ((1e-5, 0.8), (1e-5, 1e-4), (1.0, 1e-6)):
+                n = 300
+                base = g.np.zeros((n, 3, 3), dtype=g.np.float64)
+                base[:, 1, 0] = scale
+                base[:, 2, 0] = scale * rng.uniform(0.1, 0.9, size=n)
+                base[:, 2, 1] = scale * ratio
+                rot, _ = g.np.linalg.qr(rng.normal(size=(n, 3, 3)))
+                tris = g.np.matmul(base, g.np.swapaxes(rot, 1, 2))
+                pts = rng.normal(scale=2.0 * scale, size=(n, 3))
+                with g.np.errstate(divide="raise", invalid="raise"):
+                    cp_batch = g.trimesh.triangles.closest_point(tris, pts)
+                bary_batch = points_to_barycentric(tris, cp_batch, method="cross")
+                assert g.np.isfinite(cp_batch).all()
+                assert (bary_batch >= -1e-7).all()
+                assert (bary_batch <= 1.0 + 1e-7).all()
+
+    def test_closest_rotated_collinear_and_empty(self):
+        # Empty input should return empty (0, 3) cleanly.
+        empty_cp = g.trimesh.triangles.closest_point(
+            g.np.zeros((0, 3, 3), dtype=g.np.float64),
+            g.np.zeros((0, 3), dtype=g.np.float64),
+        )
+        assert empty_cp.shape == (0, 3)
+
+        # Randomly rotated collinear triangles at meter and sub-mm scales:
+        # floating-point cancellation must not produce spurious interior points.
+        with g.RandomSeed(99) as rng:
+            n = 500
+            base = g.np.zeros((n, 3, 3), dtype=g.np.float64)
+            base[:, 1, 0] = rng.uniform(-1.0, 2.0, size=n)
+            base[:, 2, 0] = rng.uniform(-1.0, 2.0, size=n)
+            rot, _ = g.np.linalg.qr(rng.normal(size=(n, 3, 3)))
+            offset = rng.normal(scale=5.0, size=(n, 1, 3))
+            tris = g.np.matmul(base, g.np.swapaxes(rot, 1, 2)) + offset
+            pts = offset[:, 0, :] + rng.normal(scale=5.0, size=(n, 3))
+
+        expected = g.trimesh.triangles._closest_point_on_edges(
+            tris[:, 0], tris[:, 1], tris[:, 2], pts
+        )
+        for scale in (1.0, 1e-5):
+            with g.np.errstate(divide="raise", invalid="raise"):
+                actual = g.trimesh.triangles.closest_point(tris * scale, pts * scale)
+            g.np.testing.assert_allclose(
+                actual, expected * scale, rtol=1e-11, atol=1e-11 * scale
+            )
+
     def test_degenerate(self):
         tri = [
             [[0, 0, 0], [1, 0, 0], [-0.5, 0, 0]],
