@@ -46,6 +46,14 @@ class NSphereTest(g.unittest.TestCase):
         assert g.np.allclose(R, 5.0)
         assert g.np.allclose(C, 0.0)
 
+        # cospherical points in a cap, the minimum sphere is not through all of them
+        x = g.np.sqrt(0.75)
+        cap = g.np.array(
+            [[x, 0, 0.5], [-x / 2, 0.75, 0.5], [-x / 2, -0.75, 0.5], [0, 0, 1]]
+        )
+        C, R = g.trimesh.nsphere.minimum_nsphere(cap)
+        assert g.np.allclose(C, [0, 0, 0.5]) and g.np.allclose(R, x)
+
         def brute(points):
             # smallest sphere through any 2 to d + 1 points that
             # contains every point, checked by exhaustive search
