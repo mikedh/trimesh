@@ -1,4 +1,5 @@
 from collections import defaultdict
+from graphlib import CycleError, TopologicalSorter
 
 import numpy as np
 
@@ -156,17 +157,44 @@ def load_dxf(file_obj, **kwargs):
             blob_block_raw = blob_raw[block_start:block_end]
             block_infl = np.nonzero((blob_block == ["0", "BLOCK"]).all(axis=1))[0]
 
-            # collect blocks by name
+            # Collect definitions before resolving their INSERT references.
+            pending = {}
+            order = TopologicalSorter()
+            for block, block_raw in zip(
+                np.split(blob_block, block_infl)[1:],
+                np.split(blob_block_raw, block_infl)[1:],
+            ):
+                starts = np.flatnonzero(block[:, 0] == "0")
+                keys = np.flatnonzero(block[:, 0] == "2")
+                types = block[starts[np.searchsorted(starts, keys, side="right") - 1], 1]
+                names = block_raw[keys[types == "BLOCK"], 1]
+                if len(names) == 0:
+                    continue
+                name = names[0]
+                pending[name] = (block, block_raw)
+                order.add(name, *block_raw[keys[types == "INSERT"], 1])
+
+            try:
+                order.prepare()
+            except CycleError:
+                log.debug("circular DXF block reference")
+
             blocks = {}
-            for index in np.array_split(np.arange(len(blob_block)), block_infl):
-                try:
-                    v, e, name = convert_entities(
-                        blob_block[index], blob_block_raw[index], return_name=True
-                    )
-                    if len(e) > 0:
-                        blocks[name] = (v, e)
-                except BaseException:
-                    pass
+            while pending:
+                ready = order.get_ready()
+                # For cycles, convert the remaining blocks using resolved references.
+                resolved = blocks if ready else blocks.copy()
+                for name in ready or tuple(pending):
+                    definition = pending.pop(name, None)
+                    if definition is None:
+                        continue
+                    try:
+                        v, e = convert_entities(*definition, blocks=resolved)
+                        if len(e) > 0:
+                            blocks[name] = (v, e)
+                    except Exception:
+                        log.debug("failed to convert DXF block %s", name, exc_info=True)
+                order.done(*ready)
         except BaseException:
             log.error("failed to parse blocks!", exc_info=True)
 

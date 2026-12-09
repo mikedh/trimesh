@@ -224,6 +224,19 @@ class DXFTest(g.unittest.TestCase):
         assert g.np.isclose(a.area, 54075.0, atol=1)
         assert g.np.isclose(b.area, 54075.0, atol=1)
 
+    def test_nested_insert(self):
+        tags = "0 SECTION 2 BLOCKS 0 BLOCK 2 outer".split()
+        tags += "0 INSERT 2 inner 10 3 20 4 50 90 0 ENDBLK".split()
+        tags += "0 BLOCK 2 inner 0 LINE 10 0 20 0 11 2 21 0 0 ENDBLK".split()
+        tags += "0 ENDSEC 0 SECTION 2 ENTITIES".split()
+        tags += "0 INSERT 2 outer 10 10 20 20 41 2 42 2 50 90".split()
+        tags += "0 INSERT 2 outer 10 20 20 30 0 ENDSEC 0 EOF".split()
+        path = g.trimesh.load_path(
+            g.trimesh.util.wrap_as_stream("\n".join(tags)), file_type="dxf"
+        )
+        points = [path.vertices[entity.points] for entity in path.entities]
+        g.np.testing.assert_allclose(points, [[[2, 26], [-2, 26]], [[23, 34], [23, 36]]])
+
     def test_insert_transform(self):
         # a block with a unit line inserted at (10, 0)
         # with a 90 degree rotation and a scale of 2
