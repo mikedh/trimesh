@@ -6,6 +6,8 @@ Functions for fitting and minimizing nspheres:
 circles, spheres, hyperspheres, etc.
 """
 
+import itertools
+
 import numpy as np
 
 from . import convex, util
@@ -107,10 +109,94 @@ def minimum_nsphere(obj):
     radius_v = np.sqrt(radii_2[radii_idx]) * points_scale
     center_v = (voronoi.vertices[radii_idx] * points_scale) + points_origin
 
+    # the minimum sphere may be supported by fewer than `d + 1` points (for
+    # example two points on a diameter) and then its center is not a vertex of
+    # the diagram, but is the circumcenter of a subset of the points that
+    # define a vertex: check all of those subsets for a smaller sphere
+    radius_v, center_v = _subset_circumspheres(
+        points=points,
+        voronoi=voronoi,
+        radius=radius_v / points_scale,
+        center=(center_v - points_origin) / points_scale,
+    )
+    radius_v, center_v = (
+        radius_v * points_scale,
+        center_v * points_scale + points_origin,
+    )
+
     if radius_v > fit_R:
         return fit_C, fit_R
 
     return center_v, radius_v
+
+
+def _subset_circumspheres(points, voronoi, radius, center):
+    """
+    Check the circumspheres of subsets of the points defining each
+    vertex of a furthest site voronoi diagram for a smaller sphere
+    that contains every point.
+
+    Parameters
+    ----------
+    points : (n, d) float
+      Points used to compute the diagram
+    voronoi : scipy.spatial.Voronoi
+      Furthest site diagram of `points`
+    radius : float
+      Radius of the best enclosing sphere found so far
+    center : (d,) float
+      Center of the best enclosing sphere found so far
+
+    Returns
+    ----------
+    radius : float
+      Radius of the smallest enclosing sphere found
+    center : (d,) float
+      Center of the smallest enclosing sphere found
+    """
+    dimension = points.shape[1]
+    # the vertices of the region of every point
+    regions = [voronoi.regions[r] for r in voronoi.point_region]
+    vertex = np.concatenate(regions)
+    site = np.repeat(np.arange(len(points)), [len(r) for r in regions])
+    # drop vertices at infinity and group the points by vertex
+    keep = vertex >= 0
+    order = np.argsort(vertex[keep], kind="stable")
+    vertex, site = vertex[keep][order], site[keep][order]
+    _, count = np.unique(vertex, return_counts=True)
+    # only use vertices defined by exactly `d + 1` points
+    start = (np.cumsum(count) - count)[count == dimension + 1]
+    simplex = site[start[:, None] + np.arange(dimension + 1)]
+    # a sphere that misses one of the points furthest from the
+    # best center is rejected without checking every point
+    far = points[np.argsort(((points - center) ** 2).sum(axis=1))[-32:]]
+
+    for size in range(2, dimension + 1):
+        for subset in itertools.combinations(range(dimension + 1), size):
+            # circumcenter of each subset inside of its own affine hull
+            origin = points[simplex[:, subset[0]]]
+            edges = points[simplex[:, subset[1:]]] - origin[:, None, :]
+            gram = np.matmul(edges, edges.transpose(0, 2, 1))
+            half = (edges**2).sum(axis=2) / 2.0
+            try:
+                weights = np.linalg.solve(gram, half[..., None])
+            except np.linalg.LinAlgError:
+                continue
+            centers = origin + np.matmul(weights.transpose(0, 2, 1), edges)[:, 0]
+            # only a sphere smaller than the best one is useful
+            radii = np.linalg.norm(centers - origin, axis=1)
+            good = np.isfinite(radii) & (radii < radius)
+            centers, radii = centers[good], radii[good]
+            good = spatial.distance.cdist(centers, far).max(axis=1) <= radii * (1 + 1e-9)
+            if not good.any():
+                continue
+            centers = centers[good]
+            # it has to contain every point
+            contain = spatial.distance.cdist(centers, points).max(axis=1)
+            best = contain.argmin()
+            if contain[best] < radius:
+                center, radius = centers[best], contain[best]
+    return radius, center
 
 
 def fit_nsphere(points, prior=None):

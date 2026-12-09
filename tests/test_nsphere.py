@@ -33,6 +33,45 @@ class NSphereTest(g.unittest.TestCase):
                     assert R > 0.0
                     assert abs(R - R_check) < g.tol.merge
 
+    def test_minball_support(self):
+        # the minimum sphere is often supported by fewer than
+        # `d + 1` points, so its center is not a voronoi vertex
+        points = g.np.vstack(
+            [
+                [[5.0, 0, 0], [-5.0, 0, 0]],
+                g.np.random.default_rng(0).uniform(-1, 1, (50, 3)),
+            ]
+        )
+        C, R = g.trimesh.nsphere.minimum_nsphere(points)
+        assert g.np.allclose(R, 5.0)
+        assert g.np.allclose(C, 0.0)
+
+        def brute(points):
+            # smallest sphere through any 2 to d + 1 points that
+            # contains every point, checked by exhaustive search
+            d = points.shape[1]
+            best = g.np.inf
+            for size in range(2, d + 2):
+                for idx in g.itertools.combinations(range(len(points)), size):
+                    sub = points[list(idx)]
+                    edges = sub[1:] - sub[0]
+                    try:
+                        w = g.np.linalg.solve(edges @ edges.T, (edges**2).sum(axis=1) / 2)
+                    except g.np.linalg.LinAlgError:
+                        continue
+                    center = sub[0] + w @ edges
+                    radius = g.np.linalg.norm(points - center, axis=1).max()
+                    best = min(best, radius)
+            return best
+
+        with g.RandomSeed() as r:
+            for d in [2, 3]:
+                for _i in range(5):
+                    points = r.normal(size=(12, d)) * [3, 1, 0.5][:d]
+                    C, R = g.trimesh.nsphere.minimum_nsphere(points)
+                    assert abs(R - brute(points)) < 1e-8
+                    assert abs(g.np.linalg.norm(points - C, axis=1).max() - R) < 1e-8
+
     def test_isnsphere(self):
         # make sure created spheres are uv sphere
         m = g.trimesh.creation.uv_sphere()
