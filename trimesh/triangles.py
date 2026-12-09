@@ -580,6 +580,49 @@ def points_to_barycentric(triangles, points, method="cramer"):
     return method_cramer()
 
 
+def _closest_point_on_edges(a, b, c, points):
+    """
+    Exact closest point on the three closed edges of each triangle.
+    Used as a scale-invariant fallback for collinear or degenerate triangles
+    whose interior denominator is zero or dominated by cancellation noise.
+    """
+    ones = [1.0, 1.0, 1.0]
+    count = len(a)
+
+    ab = b - a
+    sab = np.dot(ab * ab, ones)
+    tab = np.zeros(count, dtype=np.float64)
+    np.divide(np.dot((points - a) * ab, ones), sab, out=tab, where=sab > 0.0)
+    np.clip(tab, 0.0, 1.0, out=tab)
+    q_ab = a + tab[:, None] * ab
+    d_ab = np.dot((points - q_ab) ** 2, ones)
+
+    bc = c - b
+    sbc = np.dot(bc * bc, ones)
+    tbc = np.zeros(count, dtype=np.float64)
+    np.divide(np.dot((points - b) * bc, ones), sbc, out=tbc, where=sbc > 0.0)
+    np.clip(tbc, 0.0, 1.0, out=tbc)
+    q_bc = b + tbc[:, None] * bc
+    d_bc = np.dot((points - q_bc) ** 2, ones)
+
+    ca = a - c
+    sca = np.dot(ca * ca, ones)
+    tca = np.zeros(count, dtype=np.float64)
+    np.divide(np.dot((points - c) * ca, ones), sca, out=tca, where=sca > 0.0)
+    np.clip(tca, 0.0, 1.0, out=tca)
+    q_ca = c + tca[:, None] * ca
+    d_ca = np.dot((points - q_ca) ** 2, ones)
+
+    use_bc = d_bc < d_ab
+    best_d = np.where(use_bc, d_bc, d_ab)
+    best_q = np.where(use_bc[:, None], q_bc, q_ab)
+
+    use_ca = d_ca < best_d
+    if use_ca.any():
+        best_q[use_ca] = q_ca[use_ca]
+    return best_q
+
+
 def closest_point(triangles, points):
     """
     Return the closest point on the surface of each triangle for a
@@ -636,26 +679,12 @@ def closest_point(triangles, points):
     d2 = np.dot(ac * ap, ones)
 
     # is the point at A
-    is_a = np.logical_and(d1 < tol.zero, d2 < tol.zero)
-    if any(is_a):
+    # Use exact zero comparisons (not absolute tol.zero) so Voronoi tests
+    # on L^2 (d1..d6) and L^4 (va, vb, vc) quantities remain scale-invariant.
+    is_a = (d1 <= 0.0) & (d2 <= 0.0)
+    if is_a.any():
         result[is_a] = a[is_a]
         remain[is_a] = False
-
-    # When A and B coincide the triangle is the segment AC (or a point).
-    # Handle these before the AB projection, whose denominator is |AB|**2.
-    collapsed_ab = np.all(ab == 0.0, axis=1)
-    if collapsed_ab.any():
-        segment = ac[collapsed_ab]
-        length_squared = np.sum(segment**2, axis=1)
-        factor = np.zeros(len(segment), dtype=np.float64)
-        np.divide(
-            np.sum(ap[collapsed_ab] * segment, axis=1),
-            length_squared,
-            out=factor,
-            where=length_squared > 0,
-        )
-        result[collapsed_ab] = a[collapsed_ab] + np.clip(factor, 0, 1)[:, None] * segment
-        remain[collapsed_ab] = False
 
     # check if P in vertex region outside B
     bp = points - b
@@ -663,53 +692,92 @@ def closest_point(triangles, points):
     d4 = np.dot(ac * bp, ones)
 
     # do the logic check
-    is_b = (d3 > -tol.zero) & (d4 <= d3) & remain
-    if any(is_b):
+    is_b = (d3 >= 0.0) & (d4 <= d3) & remain
+    if is_b.any():
         result[is_b] = b[is_b]
         remain[is_b] = False
 
-    # check if P in edge region of AB, if so return projection of P onto A
+    # check if P in edge region of AB, if so return projection of P onto AB
     vc = (d1 * d4) - (d3 * d2)
-    is_ab = (vc < tol.zero) & (d1 > -tol.zero) & (d3 < tol.zero) & remain
-    if any(is_ab):
-        v = (d1[is_ab] / (d1[is_ab] - d3[is_ab])).reshape((-1, 1))
-        result[is_ab] = a[is_ab] + (v * ab[is_ab])
-        remain[is_ab] = False
+    is_ab = (vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0) & remain
+    if is_ab.any():
+        denom = d1[is_ab] - d3[is_ab]
+        if not (denom > 0.0).all():
+            # When A and B coincide (|AB|^2 == 0), skip AB so the point falls
+            # through to AC / vertex C / edge fallback without dividing by zero.
+            is_ab[is_ab] = denom > 0.0
+            denom = d1[is_ab] - d3[is_ab]
+        if len(denom):
+            v = np.clip(d1[is_ab] / denom, 0.0, 1.0).reshape((-1, 1))
+            result[is_ab] = a[is_ab] + (v * ab[is_ab])
+            remain[is_ab] = False
 
     # check if P in vertex region outside C
     cp = points - c
     d5 = np.dot(ab * cp, ones)
     d6 = np.dot(ac * cp, ones)
-    is_c = (d6 > -tol.zero) & (d5 <= d6) & remain
-    if any(is_c):
+    is_c = (d6 >= 0.0) & (d5 <= d6) & remain
+    if is_c.any():
         result[is_c] = c[is_c]
         remain[is_c] = False
 
     # check if P in edge region of AC, if so return projection of P onto AC
     vb = (d5 * d2) - (d1 * d6)
-    is_ac = (vb < tol.zero) & (d2 > -tol.zero) & (d6 < tol.zero) & remain
-    if any(is_ac):
-        w = (d2[is_ac] / (d2[is_ac] - d6[is_ac])).reshape((-1, 1))
-        result[is_ac] = a[is_ac] + w * ac[is_ac]
-        remain[is_ac] = False
+    is_ac = (vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0) & remain
+    if is_ac.any():
+        denom = d2[is_ac] - d6[is_ac]
+        if not (denom > 0.0).all():
+            is_ac[is_ac] = denom > 0.0
+            denom = d2[is_ac] - d6[is_ac]
+        if len(denom):
+            w = np.clip(d2[is_ac] / denom, 0.0, 1.0).reshape((-1, 1))
+            result[is_ac] = a[is_ac] + w * ac[is_ac]
+            remain[is_ac] = False
 
     # check if P in edge region of BC, if so return projection of P onto BC
     va = (d3 * d6) - (d5 * d4)
-    is_bc = (va < tol.zero) & ((d4 - d3) > -tol.zero) & ((d5 - d6) > -tol.zero) & remain
-    if any(is_bc):
+    is_bc = (va <= 0.0) & ((d4 - d3) >= 0.0) & ((d5 - d6) >= 0.0) & remain
+    if is_bc.any():
         d43 = d4[is_bc] - d3[is_bc]
-        w = (d43 / (d43 + (d5[is_bc] - d6[is_bc]))).reshape((-1, 1))
-        result[is_bc] = b[is_bc] + w * (c[is_bc] - b[is_bc])
-        remain[is_bc] = False
+        denom = d43 + (d5[is_bc] - d6[is_bc])
+        if not (denom > 0.0).all():
+            is_bc[is_bc] = denom > 0.0
+            d43 = d4[is_bc] - d3[is_bc]
+            denom = d43 + (d5[is_bc] - d6[is_bc])
+        if len(denom):
+            w = np.clip(d43 / denom, 0.0, 1.0).reshape((-1, 1))
+            result[is_bc] = b[is_bc] + w * (c[is_bc] - b[is_bc])
+            remain[is_bc] = False
 
     # any remaining points must be inside face region
-    if any(remain):
+    if remain.any():
         # point is inside face region
-        denom = 1.0 / (va[remain] + vb[remain] + vc[remain])
-        v = (vb[remain] * denom).reshape((-1, 1))
-        w = (vc[remain] * denom).reshape((-1, 1))
-        # compute Q through its barycentric coordinates
-        result[remain] = a[remain] + (ab[remain] * v) + (ac[remain] * w)
+        va_r = va[remain]
+        vb_r = vb[remain]
+        vc_r = vc[remain]
+        denom = va_r + vb_r + vc_r
+        # Scale-invariant guard against collinear/degenerate triangles where
+        # floating-point cancellation leaves a tiny spurious positive denom.
+        mag = (np.abs(d1[remain]) + np.abs(d3[remain]) + np.abs(d5[remain])) * (
+            np.abs(d2[remain]) + np.abs(d4[remain]) + np.abs(d6[remain])
+        )
+        good = (denom > (1e-13 * mag)) & (va_r >= 0.0) & (vb_r >= 0.0) & (vc_r >= 0.0)
+        if good.all():
+            inv = 1.0 / denom
+            v = (vb_r * inv).reshape((-1, 1))
+            w = (vc_r * inv).reshape((-1, 1))
+            # compute Q through its barycentric coordinates
+            result[remain] = a[remain] + (ab[remain] * v) + (ac[remain] * w)
+        else:
+            rem_idx = np.flatnonzero(remain)
+            if good.any():
+                g = rem_idx[good]
+                inv = 1.0 / denom[good]
+                v = (vb_r[good] * inv).reshape((-1, 1))
+                w = (vc_r[good] * inv).reshape((-1, 1))
+                result[g] = a[g] + (ab[g] * v) + (ac[g] * w)
+            bad = rem_idx[~good]
+            result[bad] = _closest_point_on_edges(a[bad], b[bad], c[bad], points[bad])
 
     return result
 
