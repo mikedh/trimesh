@@ -151,22 +151,9 @@ def load_dxf(file_obj, **kwargs):
             # which part of the raw file contains blocks
             block_start = np.nonzero(blob[:, 1] == "BLOCKS")[0][0]
             block_end = endsec[np.searchsorted(endsec, block_start)]
-
-            blob_block = blob[block_start:block_end]
-            blob_block_raw = blob_raw[block_start:block_end]
-            block_infl = np.nonzero((blob_block == ["0", "BLOCK"]).all(axis=1))[0]
-
-            # collect blocks by name
-            blocks = {}
-            for index in np.array_split(np.arange(len(blob_block)), block_infl):
-                try:
-                    v, e, name = convert_entities(
-                        blob_block[index], blob_block_raw[index], return_name=True
-                    )
-                    if len(e) > 0:
-                        blocks[name] = (v, e)
-                except BaseException:
-                    pass
+            blocks = _load_blocks(
+                blob[block_start:block_end], blob_raw[block_start:block_end]
+            )
         except BaseException:
             log.error("failed to parse blocks!", exc_info=True)
 
@@ -179,6 +166,63 @@ def load_dxf(file_obj, **kwargs):
     result = {"vertices": vertices, "entities": entities, "metadata": metadata}
 
     return result
+
+
+def _load_blocks(blob_block, blob_block_raw):
+    """
+    Parse DXF BLOCK definitions into a mapping of block name to
+    `(vertices, entities)`, resolving nested INSERT references in any
+    definition order and shifting vertices by each block's base point.
+    """
+    block_infl = np.nonzero((blob_block == ["0", "BLOCK"]).all(axis=1))[0]
+    raw_blocks = {}
+    for index in np.array_split(np.arange(len(blob_block)), block_infl):
+        if len(index) == 0 or blob_block[index[0], 1] != "BLOCK":
+            continue
+        b_blob = blob_block[index]
+        b_raw = blob_block_raw[index]
+        infl = np.nonzero(b_blob[:, 0] == "0")[0]
+        header_end = infl[1] if len(infl) > 1 else len(b_blob)
+        name_rows = b_raw[:header_end][b_blob[:header_end, 0] == "2", 1]
+        if len(name_rows) == 0:
+            continue
+        header = dict(b_blob[:header_end])
+        base = np.array(
+            [header.get("10", 0.0), header.get("20", 0.0)],
+            dtype=np.float64,
+        )
+        raw_blocks[name_rows[0]] = (b_blob[header_end:], b_raw[header_end:], base)
+
+    blocks = {}
+    resolving = set()
+
+    def resolve_block(name):
+        if name in blocks or name in resolving or name not in raw_blocks:
+            return
+        resolving.add(name)
+        try:
+            body, body_raw, base = raw_blocks[name]
+            if len(body) == 0:
+                return
+            body_infl = np.nonzero(body[:, 0] == "0")[0]
+            for c_idx in np.array_split(np.arange(len(body)), body_infl):
+                if len(c_idx) > 0 and body[c_idx[0], 1] == "INSERT":
+                    names = body_raw[c_idx][body[c_idx, 0] == "2", 1]
+                    if len(names) > 0:
+                        resolve_block(names[0])
+            v, e = convert_entities(body, body_raw, blocks=blocks)
+            if len(e) > 0:
+                if len(v) > 0 and np.any(base):
+                    v = v - base
+                blocks[name] = (v, e)
+        except BaseException:
+            pass
+        finally:
+            resolving.discard(name)
+
+    for name in raw_blocks:
+        resolve_block(name)
+    return blocks
 
 
 def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
