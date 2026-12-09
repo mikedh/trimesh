@@ -9,6 +9,24 @@ from .. import graph, util
 from ..constants import log
 from ..util import unique_name
 
+# standard 3MF core specification allowed metadata names
+_METADATA_NAMES = {
+    "Title",
+    "Designer",
+    "Description",
+    "Copyright",
+    "LicenseTerms",
+    "Rating",
+    "CreationDate",
+    "ModificationDate",
+    "Application",
+}
+
+# relationship type of the 3D model part in `_rels/.rels`
+_MODEL_RELATIONSHIP = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
+# production extension attribute referencing an object in another model part
+_PATH_ATTRIB = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}path"
+
 
 def _read_mesh(mesh):
     """
@@ -58,6 +76,34 @@ def _read_mesh(mesh):
     return v_array, f_array
 
 
+def root_model_path(archive: dict) -> str:
+    """
+    Find the root model part named by the `3dmodel` relationship
+    in `_rels/.rels` or the spec default `3d/3dmodel.model`.
+
+    Parameters
+    ------------
+    archive
+      {lower case part name : file-like}
+
+    Returns
+    ------------
+    name
+      Lower case name of the root model part.
+    """
+    try:
+        archive["_rels/.rels"].seek(0)
+        return next(
+            r.attrib["Target"].strip("/").lower()
+            for _, r in etree.iterparse(
+                archive["_rels/.rels"], tag="{*}Relationship", **XML_PARSER_OPTIONS
+            )
+            if r.attrib.get("Type") == _MODEL_RELATIONSHIP
+        )
+    except (KeyError, StopIteration):
+        return "3d/3dmodel.model"
+
+
 def load_3MF(file_obj, postprocess=True, **kwargs):
     """
     Load a 3MF formatted file into a Trimesh scene.
@@ -73,21 +119,23 @@ def load_3MF(file_obj, postprocess=True, **kwargs):
       Constructor arguments for `trimesh.Scene`
     """
 
-    # dict, {name in archive: BytesIo}
-    archive = util.decompress(file_obj, file_type="zip")
-    # get model with case-insensitive keys
-    model = next(iter(v for k, v in archive.items() if "3d/3dmodel.model" in k.lower()))
+    # {lower case part name: BytesIO} as part names are case-insensitive
+    archive = {
+        k.lower(): v for k, v in util.decompress(file_obj, file_type="zip").items()
+    }
+    # model parts to parse, extended as components reference other parts
+    root_path = root_model_path(archive)
+    parts = [root_path]
 
     # read root attributes only from XML first
     _event, root = next(
-        etree.iterparse(model, tag=("{*}model"), events=("start",), **XML_PARSER_OPTIONS)
+        etree.iterparse(
+            archive[root_path], tag=("{*}model"), events=("start",), **XML_PARSER_OPTIONS
+        )
     )
     # collect unit information from the tree
-    if "unit" in root.attrib:
-        metadata = {"units": root.attrib["unit"]}
-    else:
-        # the default units, defined by the specification
-        metadata = {"units": "millimeters"}
+    # the default units are defined by the specification
+    metadata = {"units": root.attrib.get("unit", "millimeters")}
 
     # { mesh id : mesh name}
     id_name = {}
@@ -105,23 +153,45 @@ def load_3MF(file_obj, postprocess=True, **kwargs):
     # keep track of names we can use
     consumed_counts = {}
     consumed_names = set()
+    # {(part, object id): name of the object referencing it}
+    hints = {}
 
-    # iterate the XML object and build elements with an LXML iterator
-    # loaded elements are cleared to avoid ballooning memory
-    model.seek(0)
-    for _, obj in etree.iterparse(
-        model, tag=("{*}object", "{*}build"), events=("end",), **XML_PARSER_OPTIONS
-    ):
+    # object IDs are only unique within their own model part so key
+    # every object by `(part, id)` and lazily parse each referenced part
+    # in one loop as `parts` is extended while the loop consumes it
+    archive[root_path].seek(0)
+    elements = (
+        (part, obj)
+        for part in parts
+        for _, obj in etree.iterparse(
+            archive[part],
+            tag=("{*}metadata", "{*}object", "{*}build"),
+            events=("end",),
+            **XML_PARSER_OPTIONS,
+        )
+    )
+    for part, obj in elements:
+        # parse model-level metadata, preferring the root part
+        if obj.tag.endswith("metadata"):
+            if (
+                obj.getparent().tag.endswith("model")
+                and obj.attrib.get("name") in _METADATA_NAMES
+            ):
+                metadata.setdefault(obj.attrib["name"], obj.text or "")
+            continue
+
         # parse objects
         if "object" in obj.tag:
             # id is mandatory
-            index = obj.attrib["id"]
+            index = (part, obj.attrib["id"])
 
             # start with stored name
             # apparently some exporters name multiple meshes
             # the same thing so check to see if it's been used
             name = unique_name(
-                obj.attrib.get("name", str(index)), consumed_names, consumed_counts
+                obj.attrib.get("name", hints.get(index, index[1])),
+                consumed_names,
+                consumed_counts,
             )
             consumed_names.add(name)
             # store name reference on the index
@@ -134,36 +204,16 @@ def load_3MF(file_obj, postprocess=True, **kwargs):
                 f_seq[index].append(f)
 
             # components are references to other geometries
+            # optionally in another part named by the `path` attrib
             for c in obj.iter("{*}component"):
-                mesh_index = c.attrib["objectid"]
-                transform = _attrib_to_transform(c.attrib)
-                components[index].append((mesh_index, transform))
-
-                # if this references another file as the `path` attrib
-                path = next(
-                    (v.strip("/") for k, v in c.attrib.items() if k.endswith("path")),
-                    None,
+                key = (
+                    c.attrib.get(_PATH_ATTRIB, part).strip("/").lower(),
+                    c.attrib["objectid"],
                 )
-                if path is not None and path in archive:
-                    archive[path].seek(0)
-                    name = unique_name(
-                        obj.attrib.get("name", str(mesh_index)),
-                        consumed_names,
-                        consumed_counts,
-                    )
-                    consumed_names.add(name)
-                    # store name reference on the index
-                    id_name[mesh_index] = name
-
-                    for _, m in etree.iterparse(
-                        archive[path],
-                        tag=("{*}mesh"),
-                        events=("end",),
-                        **XML_PARSER_OPTIONS,
-                    ):
-                        v, f = _read_mesh(m)
-                        v_seq[mesh_index].append(v)
-                        f_seq[mesh_index].append(f)
+                hints.setdefault(key, obj.attrib.get("name", key[1]))
+                if key[0] in archive and key[0] not in parts:
+                    parts.append(key[0])
+                components[index].append((key, _attrib_to_transform(c.attrib)))
 
         # parse build
         if "build" in obj.tag:
@@ -173,7 +223,9 @@ def load_3MF(file_obj, postprocess=True, **kwargs):
                 transform = _attrib_to_transform(item.attrib)
                 partnumber = item.attrib.get("partnumber", None)
                 # the index of the geometry this item instantiates
-                build_items.append((item.attrib["objectid"], transform, partnumber))
+                build_items.append(
+                    ((part, item.attrib["objectid"]), transform, partnumber)
+                )
 
     # have one mesh per 3MF object
     # one mesh per geometry ID, store as kwargs for the object
@@ -308,7 +360,7 @@ def export_3MF(mesh, batch_size=4096, compression=zipfile.ZIP_DEFLATED, compress
     from ..scene.scene import Scene
 
     if not isinstance(mesh, Scene):
-        mesh = Scene(mesh)
+        mesh = Scene(mesh, metadata=getattr(mesh, "metadata", None))
 
     geometry = mesh.geometry
     graph = mesh.graph.to_networkx()
@@ -326,20 +378,15 @@ def export_3MF(mesh, batch_size=4096, compression=zipfile.ZIP_DEFLATED, compress
 
     rels_nsmap = {None: "http://schemas.openxmlformats.org/package/2006/relationships"}
 
-    # model ids
-    models = []
-
-    def model_id(x):
-        if x not in models:
-            models.append(x)
-        return str(models.index(x) + 1)
+    # {geometry name or ("node", node): sequential 3MF object id}
+    model_ids = defaultdict(lambda: str(len(model_ids) + 1))
 
     def object_id(node, data):
         # nodes with children are written as a `components` object
         # which also references the node's own geometry
         if len(graph[node]) > 0:
-            return model_id(("node", node))
-        return model_id(data.get("geometry", node))
+            return model_ids[("node", node)]
+        return model_ids[data.get("geometry", node)]
 
     # 3mf archive dict {path: BytesIO}
     file_obj = io.BytesIO()
@@ -357,13 +404,19 @@ def export_3MF(mesh, batch_size=4096, compression=zipfile.ZIP_DEFLATED, compress
 
             # stream elements
             with xf.element("model", {"unit": "millimeter"}, nsmap=model_nsmap):
+                # write valid 3MF core metadata from scene.metadata
+                for key, value in (mesh.metadata or {}).items():
+                    if key in _METADATA_NAMES and isinstance(value, str):
+                        with xf.element("metadata", {"name": key}):
+                            xf.write(value)
+
                 # objects with mesh data and/or references to other objects
                 with xf.element("resources"):
                     # stream objects with actual mesh data
                     for i, (name, m) in enumerate(geometry.items()):
                         # attributes for object
                         attribs = {
-                            "id": model_id(name),
+                            "id": model_ids[name],
                             "name": name,
                             "type": "model",
                             "p:UUID": str(uuid.uuid4()),
@@ -406,7 +459,7 @@ def export_3MF(mesh, batch_size=4096, compression=zipfile.ZIP_DEFLATED, compress
                             continue
 
                         attribs = {
-                            "id": model_id(("node", node)),
+                            "id": model_ids[("node", node)],
                             "name": node,
                             "type": "model",
                             "p:UUID": str(uuid.uuid4()),
@@ -419,7 +472,7 @@ def export_3MF(mesh, batch_size=4096, compression=zipfile.ZIP_DEFLATED, compress
                                 if geom is not None:
                                     xf.write(
                                         etree.Element(
-                                            "component", {"objectid": model_id(geom)}
+                                            "component", {"objectid": model_ids[geom]}
                                         )
                                     )
                                 for next, data in graph[node].items():
@@ -466,11 +519,10 @@ def export_3MF(mesh, batch_size=4096, compression=zipfile.ZIP_DEFLATED, compress
             xf.write_declaration()
             # stream elements
             with xf.element("Relationships", nsmap=rels_nsmap):
-                rt = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
                 xf.write(
                     etree.Element(
                         "Relationship",
-                        Type=rt,
+                        Type=_MODEL_RELATIONSHIP,
                         Target="/3D/3dmodel.model",
                         Id="rel0",
                     )
