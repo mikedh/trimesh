@@ -9,7 +9,7 @@ circles, spheres, hyperspheres, etc.
 import numpy as np
 
 from . import convex, util
-from .constants import log, tol
+from .constants import tol
 
 try:
     # scipy is a soft dependency
@@ -53,64 +53,59 @@ def minimum_nsphere(obj):
     # we are scaling the mesh to a unit cube
     # this used to pass qhull_options 'QbB' to Voronoi however this had a bug somewhere
     # to avoid this we scale to a unit cube ourselves inside this function
-    points_origin = points.min(axis=0)
+    points_origin = (points.min(axis=0) + points.max(axis=0)) / 2
     points_scale = np.ptp(points, axis=0).min()
     points = (points - points_origin) / points_scale
 
-    # if all of the points are on an n-sphere already the voronoi
-    # method will fail so we check a least squares fit before
-    # bothering to compute the voronoi diagram
+    # if all of the points are on an n-sphere which contains its center in their
+    # hull it is already the minimum so skip the triangulation
     fit_C, fit_R, fit_E = fit_nsphere(points)
-    # return fit radius and center to global scale
-    fit_R = (((points - fit_C) ** 2).sum(axis=1).max() ** 0.5) * points_scale
-    fit_C = (fit_C * points_scale) + points_origin
+    if fit_E < 1e-6 and len(points) > points.shape[1] + 1:
+        eq = spatial.ConvexHull(points).equations
+        if (eq[:, :-1] @ fit_C + eq[:, -1] <= 1e-9).all():
+            fit_R = (((points - fit_C) ** 2).sum(axis=1).max() ** 0.5) * points_scale
+            return (fit_C * points_scale) + points_origin, fit_R
 
-    if fit_E < 1e-6:
-        # points were on an n-sphere so just return fit
-        return fit_C, fit_R
-
-    # calculate a furthest site voronoi diagram
-    # this will fail if the points are ALL on the surface of
-    # the n-sphere but hopefully the least squares check caught those cases
-    # , qhull_options='QbB Pp')
-    voronoi = spatial.Voronoi(points, furthest_site=True)
-
-    # find the maximum radius^2 point for each of the voronoi vertices
-    # this is worst case quite expensive but we have taken
-    # convex hull to reduce n for this operation
-    # we are doing comparisons on the radius squared then rooting once
-    try:
-        # cdist is massivly faster than looping or tiling methods
-        # although it does create an extremely large intermediate array
-        # first, get an order of magnitude memory size estimate
-        # a float64 would be 8 bytes per entry plus overhead
-        memory_estimate = len(voronoi.vertices) * len(points) * 9
-        # if this `cdist` would require more than 4gb of memory fall
-        # back to the more memory-efficent but much slower loop
-        if memory_estimate > 4e9:
-            raise MemoryError
-        radii_2 = spatial.distance.cdist(
-            voronoi.vertices, points, metric="sqeuclidean"
-        ).max(axis=1)
-    except MemoryError:
-        # log the MemoryError
-        log.warning("MemoryError: falling back to slower check!")
-        # fall back to a potentially very slow list comprehension
-        radii_2 = np.array(
-            [((points - v) ** 2).sum(axis=1).max() for v in voronoi.vertices]
-        )
-
-    # we want the smallest sphere so take the min of the radii
-    radii_idx = radii_2.argmin()
-
-    # return voronoi radius and center to global scale
-    radius_v = np.sqrt(radii_2[radii_idx]) * points_scale
-    center_v = (voronoi.vertices[radii_idx] * points_scale) + points_origin
-
-    if radius_v > fit_R:
-        return fit_C, fit_R
-
-    return center_v, radius_v
+    # the minimum n-sphere is the circumsphere of a subset of the d + 1 points of
+    # a furthest site delaunay simplex whose circumcenter is in the subset's hull
+    # and any other such circumsphere is smaller, so pick the largest
+    if len(points) <= points.shape[1] + 1:
+        # not enough points to triangulate so use all of them
+        simplices = np.arange(len(points))[None]
+    else:
+        try:
+            simplices = spatial.Delaunay(points, furthest_site=True).simplices
+        except spatial.QhullError:
+            # cospherical points have to be joggled to be triangulated
+            simplices = spatial.Delaunay(
+                points, furthest_site=True, qhull_options="Qbb Qc Qz QJ"
+            ).simplices
+    tri = points[simplices]
+    k = simplices.shape[1]
+    # every subset of the points of each simplex as a boolean mask
+    mask = ((np.arange(1, 2**k)[:, None] >> np.arange(k)) & 1).astype(bool)
+    # weights of a circumcenter sum to one with equal distance to all of the subset
+    gram = tri @ tri.transpose(0, 2, 1)
+    pair = mask[:, :, None] & mask[:, None, :]
+    system = np.zeros((len(tri), len(mask), k + 1, k + 1))
+    system[..., :k, :k] = np.where(pair, 2 * gram[:, None], np.eye(k) * ~mask[:, :, None])
+    system[..., :k, k] = system[..., k, :k] = mask
+    target = np.ones((len(tri), len(mask), k + 1))
+    target[..., :k] = np.where(mask, np.diagonal(gram, axis1=1, axis2=2)[:, None], 0)
+    weight = (np.linalg.pinv(system) @ target[..., None])[..., :k, 0]
+    center = (weight[:, :, None, :] @ tri[:, None])[:, :, 0]
+    # distance from each circumcenter to its subset
+    dist = np.where(
+        mask, np.linalg.norm(center[:, :, None] - tri[:, None], axis=3), np.nan
+    )
+    # tolerances are relative: the gram system is ill conditioned for flat or
+    # elongated input, so equal distances only hold to a few digits there
+    far = np.nanmax(dist, 2)
+    valid = (weight > -1e-7).all(axis=2) & (far - np.nanmin(dist, 2) < 1e-7 * far)
+    i, j = np.unravel_index(np.argmax(np.where(valid, far, -1)), valid.shape)
+    # the radius may never be smaller than the distance to the furthest point
+    radius = max(far[i, j], np.linalg.norm(points - center[i, j], axis=1).max())
+    return center[i, j] * points_scale + points_origin, radius * points_scale
 
 
 def fit_nsphere(points, prior=None):
