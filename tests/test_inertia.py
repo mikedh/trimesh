@@ -595,24 +595,20 @@ def test_mass_against_solidworks():
                 assert g.np.allclose(calc[key], truth[key], atol=1e-2)
 
 
-@g.pytest.mark.parametrize("skip_inertia", [False, True])
-def test_empty_mass_properties(skip_inertia):
-    # Empty meshes have zero mass/volume and an undefined center and inertia.
-    with g.np.errstate(invalid="ignore"):
-        result = g.trimesh.triangles.mass_properties(
-            g.np.zeros((0, 3, 3)), skip_inertia=skip_inertia
-        )
-        mesh_result = g.trimesh.Trimesh().mass_properties
-    for properties in (result, mesh_result):
-        assert properties.mass == properties.volume == 0.0
-        assert properties.center_mass.shape == (3,)
-        assert g.np.isnan(properties.center_mass).all()
-    if skip_inertia:
-        assert result.inertia is None
-    else:
-        assert result.inertia.shape == (3, 3)
-        assert g.np.isnan(result.inertia).all()
-    assert g.np.isnan(mesh_result.inertia).all()
+def test_empty_mass_properties():
+    # an empty mesh has zero mass properties so it adds nothing to a scene
+    props = g.trimesh.Trimesh().mass_properties
+    for value in (props.mass, props.volume, props.center_mass, props.inertia):
+        assert g.np.allclose(value, 0.0)
+    box = g.trimesh.creation.box(extents=[1, 2, 3])
+    box.apply_translation([1, 2, 3])
+    truth = g.trimesh.Scene(box)
+    scene = g.trimesh.Scene(box)
+    scene.add_geometry(
+        g.trimesh.Trimesh(), transform=g.trimesh.transformations.random_rotation_matrix()
+    )
+    for prop in ("center_mass", "moment_inertia", "volume"):
+        assert g.np.allclose(getattr(scene, prop), getattr(truth, prop)), prop
 
 
 if __name__ == "__main__":

@@ -244,13 +244,24 @@ def mass_properties(
     triangles = np.asarray(triangles, dtype=np.float64)
     if not util.is_shape(triangles, (-1, 3, 3)):
         raise ValueError("Triangles must be (n, 3, 3)!")
+    if density is None:
+        density = 1.0
+    if len(triangles) == 0:
+        # empty meshes have zero mass so they add nothing to scene sums
+        return MassProperties(
+            density=density,
+            mass=0.0,
+            volume=0.0,
+            center_mass=np.zeros(3),
+            inertia=np.zeros((3, 3)),
+        )
 
     # we are going to offset to a local translation
     # so if this input set is transformed far from the
     # origin we don't get catastrophic cancellation
     # this should be good for scales up to 1e60
     offset = np.zeros(3)
-    if center_mass is None and len(triangles) > 0:
+    if center_mass is None:
         # use a sampling-based approach to find an offset for
         # stability that is the center of the AABB of 10 triangles
         # in the mesh, so we don't eat an expensive giant `mean`
@@ -259,8 +270,6 @@ def mass_properties(
         triangles = triangles - offset
     if crosses is None:
         crosses = cross(triangles)
-    if density is None:
-        density = 1.0
 
     # these are the subexpressions of the integral
     # this is equvilant but 7x faster than triangles.sum(axis=1)
