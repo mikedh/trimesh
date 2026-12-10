@@ -1402,6 +1402,142 @@ def test_export_custom_attribute_dtypes(values):
     assert g.np.array_equal(loaded[:, 0], values)
 
 
+def test_export_shared_materials_hashes_once():
+    from unittest.mock import patch
+
+    from PIL import Image
+
+    from trimesh.visual.material import PBRMaterial, SimpleMaterial
+
+    pbr_materials = [
+        PBRMaterial(
+            name=f"pbr_{i}",
+            baseColorFactor=[i * 50, 100, 200, 255],
+            baseColorTexture=Image.fromarray(
+                g.np.full((16, 16, 4), (i * 50, 100, 200, 255), dtype=g.np.uint8)
+            ),
+            roughnessFactor=0.2 + 0.1 * i,
+        )
+        for i in range(3)
+    ]
+    # Include a distinct copy with identical content, also shared across meshes.
+    duplicate_pbr = pbr_materials[0].copy()
+
+    scene = g.trimesh.Scene()
+    uv = g.np.zeros((8, 2), dtype=g.np.float64)
+    for i in range(12):
+        mesh = g.trimesh.creation.box()
+        mat = pbr_materials[i % 3] if i < 9 else duplicate_pbr
+        mesh.visual = g.trimesh.visual.TextureVisuals(uv=uv, material=mat)
+        scene.add_geometry(mesh, node_name=f"box_{i}", geom_name=f"box_{i}")
+
+    pbr_hash_calls = 0
+    orig_pbr_hash = PBRMaterial.__hash__
+
+    def counting_pbr_hash(self):
+        nonlocal pbr_hash_calls
+        pbr_hash_calls += 1
+        return orig_pbr_hash(self)
+
+    with patch.object(PBRMaterial, "__hash__", counting_pbr_hash):
+        glb = scene.export(file_type="glb")
+
+    validate_glb(glb)
+    # 3 distinct materials + 1 equal-content copy = 4 distinct objects hashed once each
+    assert pbr_hash_calls == 4
+
+    tree = g.json.loads(scene.export(file_type="gltf")["model.gltf"].decode("utf-8"))
+    assert len(tree["materials"]) == 3
+    for i in range(9, 12):
+        assert (
+            tree["meshes"][i]["primitives"][0]["material"]
+            == tree["meshes"][0]["primitives"][0]["material"]
+        )
+
+    # Also verify SimpleMaterial sharing hashes once per object.
+    simple_materials = [
+        SimpleMaterial(
+            image=Image.fromarray(
+                g.np.full((8, 8, 4), (i * 80, 50, 150, 255), dtype=g.np.uint8)
+            )
+        )
+        for i in range(2)
+    ]
+    simple_scene = g.trimesh.Scene()
+    for i in range(6):
+        mesh = g.trimesh.creation.box()
+        mesh.visual = g.trimesh.visual.TextureVisuals(
+            uv=uv, material=simple_materials[i % 2]
+        )
+        simple_scene.add_geometry(mesh, node_name=f"s_{i}", geom_name=f"s_{i}")
+
+    simple_hash_calls = 0
+    orig_simple_hash = SimpleMaterial.__hash__
+
+    def counting_simple_hash(self):
+        nonlocal simple_hash_calls
+        simple_hash_calls += 1
+        return orig_simple_hash(self)
+
+    with patch.object(SimpleMaterial, "__hash__", counting_simple_hash):
+        simple_glb = simple_scene.export(file_type="glb")
+
+    validate_glb(simple_glb)
+    assert simple_hash_calls == 2
+
+
+def test_export_ephemeral_material_does_not_reuse_id():
+    from trimesh.visual.material import PBRMaterial
+
+    class EphemeralVisual(g.trimesh.visual.TextureVisuals):
+        def __init__(self, color):
+            self._color = color
+            super().__init__(uv=None, material=False)
+
+        @property
+        def material(self):
+            return PBRMaterial(name=f"c_{self._color[0]}", baseColorFactor=self._color)
+
+        @material.setter
+        def material(self, value):
+            pass
+
+    scene = g.trimesh.Scene()
+    for i in range(10):
+        mesh = g.trimesh.creation.box()
+        mesh.visual = EphemeralVisual([i * 25, 0, 0, 255])
+        scene.add_geometry(mesh, node_name=f"e_{i}", geom_name=f"e_{i}")
+
+    tree = g.json.loads(scene.export(file_type="gltf")["model.gltf"].decode("utf-8"))
+    assert len(tree["materials"]) == 10
+    assert [m["primitives"][0]["material"] for m in tree["meshes"]] == list(range(10))
+
+
+def test_export_shared_material_mutation_across_exports():
+    from trimesh.visual.material import PBRMaterial
+
+    mat = PBRMaterial(name="mutable", baseColorFactor=[255, 0, 0, 255])
+    scene = g.trimesh.Scene()
+    uv = g.np.zeros((8, 2), dtype=g.np.float64)
+    for i in range(2):
+        mesh = g.trimesh.creation.box()
+        mesh.visual = g.trimesh.visual.TextureVisuals(uv=uv, material=mat)
+        scene.add_geometry(mesh, node_name=f"m_{i}", geom_name=f"m_{i}")
+
+    tree_before = g.json.loads(
+        scene.export(file_type="gltf")["model.gltf"].decode("utf-8")
+    )
+    mat.baseColorFactor = [0, 255, 0, 255]
+    tree_after = g.json.loads(
+        scene.export(file_type="gltf")["model.gltf"].decode("utf-8")
+    )
+
+    assert (
+        tree_before["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"]
+        != tree_after["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"]
+    )
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     g.unittest.main()
