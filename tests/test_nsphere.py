@@ -42,6 +42,23 @@ class NSphereTest(g.unittest.TestCase):
         # all vertices should be on nsphere
         assert g.trimesh.nsphere.is_nsphere(m.vertices)
 
+    def test_minball_one_or_two_points(self):
+        cases = [
+            ([[2, -3]], [2, -3], 0.0),
+            ([[1, 2, 3], [1, 2, 3]], [1, 2, 3], 0.0),
+            ([[2, -3], [8, 5]], [5, 1], 5.0),
+            ([[1, 2, 3], [3, 6, 7]], [2, 4, 5], 3.0),
+        ]
+        for points, expected_center, expected_radius in cases:
+            vertices = g.np.asarray(points)
+            inputs = [points, vertices]
+            if vertices.shape[1] == 3:
+                inputs.append(g.trimesh.points.PointCloud(vertices))
+            for obj in inputs:
+                center, radius = g.trimesh.nsphere.minimum_nsphere(obj)
+                g.np.testing.assert_allclose(center, expected_center)
+                g.np.testing.assert_allclose(radius, expected_radius)
+
 
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()

@@ -45,6 +45,20 @@ def minimum_nsphere(obj):
       Radius of fitted n-sphere
     """
 
+    points = getattr(obj, "vertices", None)
+    if points is None and isinstance(obj, (np.ndarray, list, tuple)):
+        points = obj = np.asanyarray(obj, dtype=np.float64)
+    if (
+        isinstance(points, np.ndarray)
+        and points.ndim == 2
+        and 0 < len(points) <= 2
+        and points.shape[1] > 0
+    ):
+        # One point is its own center. For two points the segment is a diameter.
+        center = points.mean(axis=0)
+        radius = np.linalg.norm(points - center, axis=1).max()
+        return center, radius
+
     # reduce the input points or mesh to the vertices of the convex hull
     # since we are computing the furthest site voronoi diagram this reduces
     # the input complexity substantially and returns the same value
