@@ -693,7 +693,7 @@ class Trimesh(Geometry3D):
         self._cache.delete("mass_properties")
 
     @property
-    def volume(self) -> float64:
+    def volume(self) -> float:
         """
         Volume of the current mesh calculated using a surface
         integral. If the current mesh isn't watertight this is
@@ -707,7 +707,7 @@ class Trimesh(Geometry3D):
         return self.mass_properties.volume
 
     @property
-    def mass(self) -> float64:
+    def mass(self) -> float:
         """
         Mass of the current mesh, based on specified density and
         volume. If the current mesh isn't watertight this is garbage.
