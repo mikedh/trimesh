@@ -631,6 +631,9 @@ def _elements_to_kwargs(elements, fix_texture, image, prefer_color=None):
             # incorrectly is a ValueError
             pass
 
+    # keep the polygons to map per-face data onto triangles
+    polygons = faces
+
     if faces is not None:
         shape = np.shape(faces)
         if len(shape) != 2:
@@ -713,7 +716,18 @@ def _elements_to_kwargs(elements, fix_texture, image, prefer_color=None):
 
     # if both vertex and face color are defined pick the one
     if "face" in elements:
-        kwargs["face_colors"] = _element_colors(elements["face"])
+        face_colors = _element_colors(elements["face"])
+        shape = np.shape(polygons)
+        if face_colors is not None and polygons is not None and shape[1:] != (3,):
+            if len(shape) == 2:
+                # all polygons have the same number of vertices
+                index = np.broadcast_to(np.arange(shape[0]).reshape((-1, 1)), shape)
+            else:
+                index = [[i] * len(p) for i, p in enumerate(polygons)]
+            # triangulate the face indices the same way as the faces
+            index = triangulate_quads(index).reshape((-1, 3))[:, 0]
+            face_colors = face_colors[index]
+        kwargs["face_colors"] = face_colors
     if "vertex" in elements:
         kwargs["vertex_colors"] = _element_colors(elements["vertex"])
 
