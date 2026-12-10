@@ -703,6 +703,8 @@ def _create_gltf_structure(
 
     # store materials as {hash : index} to avoid duplicates
     mat_hashes = {}
+    # store {id(mat): (mat, index)} to avoid rehashing shared materials in one export
+    mat_ids = {}
     # store data from geometries
     buffer_items = IndexedDict()
 
@@ -724,6 +726,7 @@ def _create_gltf_structure(
                 mat_hashes=mat_hashes,
                 extension_webp=extension_webp,
                 extension_draco=extension_draco,
+                mat_ids=mat_ids,
             )
         elif util.is_instance_named(geometry, "Path"):
             # add Path2D and Path3D objects
@@ -800,6 +803,7 @@ def _append_mesh(
     mat_hashes: dict,
     extension_webp: bool,
     extension_draco: bool = False,
+    mat_ids: dict | None = None,
 ):
     """
     Append a mesh to the scene structure and put the
@@ -827,6 +831,9 @@ def _append_mesh(
       Export textures as webP (using glTF's EXT_texture_webp extension).
     extension_draco : bool
       Compress mesh data using Draco (KHR_draco_mesh_compression).
+    mat_ids : dict | None
+      Per-export cache mapping `id(mat)` to `(mat, index)` so shared
+      material objects are not rehashed on every mesh.
     """
     # return early from empty meshes to avoid crashing later
     if len(mesh.faces) == 0 or len(mesh.vertices) == 0:
@@ -933,6 +940,7 @@ def _append_mesh(
             buffer_items=buffer_items,
             mat_hashes=mat_hashes,
             extension_webp=extension_webp,
+            mat_ids=mat_ids,
         )
 
         # if mesh has UV coordinates defined export them
@@ -2140,7 +2148,7 @@ def _append_image(img, tree, buffer_items, extension_webp):
     return len(tree["images"]) - 1
 
 
-def _append_material(mat, tree, buffer_items, mat_hashes, extension_webp):
+def _append_material(mat, tree, buffer_items, mat_hashes, extension_webp, mat_ids=None):
     """
     Add passed PBRMaterial as GLTF 2.0 specification JSON
     serializable data:
@@ -2161,18 +2169,29 @@ def _append_material(mat, tree, buffer_items, mat_hashes, extension_webp):
       Stored as { hashed : material index }
     extension_webp : bool
       Export textures as webP using EXT_texture_webp extension.
+    mat_ids : dict | None
+      Per-export cache mapping `id(mat)` to `(mat, index)` to avoid
+      rehashing shared material objects within a single export.
 
     Returns
     -------------
     index : int
       Index at which material was added
     """
+    if mat_ids is not None:
+        cached = mat_ids.get(id(mat))
+        if cached is not None and cached[0] is mat:
+            return cached[1]
+
     # materials are hashable
     hashed = hash(mat)
     # check stored material indexes to see if material
     # has already been added
     if mat_hashes is not None and hashed in mat_hashes:
-        return mat_hashes[hashed]
+        index = mat_hashes[hashed]
+        if mat_ids is not None:
+            mat_ids[id(mat)] = (mat, index)
+        return index
 
     # convert passed input to PBR if necessary
     if hasattr(mat, "to_pbr"):
@@ -2271,7 +2290,10 @@ def _append_material(mat, tree, buffer_items, mat_hashes, extension_webp):
     # add the material to the data structure
     tree["materials"].append(result)
     # add the material index in-place
-    mat_hashes[hashed] = index
+    if mat_hashes is not None:
+        mat_hashes[hashed] = index
+    if mat_ids is not None:
+        mat_ids[id(mat)] = (mat, index)
 
     return index
 
