@@ -33,6 +33,49 @@ class NSphereTest(g.unittest.TestCase):
                     assert R > 0.0
                     assert abs(R - R_check) < g.tol.merge
 
+    def test_issue_2741(self):
+        from trimesh.nsphere import minimum_nsphere
+
+        # Create a set of 3d points located inside a sphere of radius 5,
+        # with exactly two points ON the sphere
+        rng = g.np.random.default_rng(0)
+        # so that the norm of each point is <5
+        inner = rng.uniform(-1, 1, size=(500, 3)) * [4.0, 1.5, 1.0]
+        points = g.np.vstack([[[5.0, 0, 0], [-5.0, 0, 0]], inner])
+
+        # 2 points
+        _center, radius = minimum_nsphere(points)
+        assert g.np.isclose(radius, g.np.linalg.norm(points, axis=1).max())
+
+        # 3 points
+        points = g.np.vstack([[0, 5.0, 0], points])
+        _center, radius = minimum_nsphere(points)
+        assert g.np.isclose(radius, g.np.linalg.norm(points, axis=1).max())
+
+        # 4 points (not on a common plane)
+        points = g.np.vstack([[0, 0, -5.0], points])
+        _center, radius = minimum_nsphere(points)
+        assert g.np.isclose(radius, g.np.linalg.norm(points, axis=1).max())
+
+    def test_truth(self):
+        # radius and center from https://github.com/hbf/miniball
+        truth = g.data["nsphere"]
+        cases = [
+            (
+                e["file"],
+                g.np.vstack([m.vertices for m in g.get_scene(e["file"]).dump()]),
+                e,
+            )
+            for e in truth["models"]
+        ] + [(e["name"], g.np.array(e["points"]), e) for e in truth["synthetic"]]
+
+        for name, points, entry in cases:
+            center, radius = g.trimesh.nsphere.minimum_nsphere(points)
+            # the ball holds every point and is no bigger than the true smallest ball
+            farthest = g.np.linalg.norm(points - center, axis=1).max()
+            assert farthest <= radius + 1e-12 * g.np.abs(points).max(), name
+            assert abs(radius - entry["radius"]) <= 1e-9 * entry["radius"], name
+
     def test_isnsphere(self):
         # make sure created spheres are uv sphere
         m = g.trimesh.creation.uv_sphere()
