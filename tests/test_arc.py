@@ -272,6 +272,75 @@ def test_circle_is_closed():
         assert (d[0] == d[-1]).all(), g.np.linalg.norm(d[0] - d[-1])
 
 
+@g.pytest.mark.parametrize("far_x", [1000.0, 5000.0])
+def test_near_full_arc_large_extent(far_x):
+    """
+    A near-full open arc should not have its distinct endpoints merged
+    into a degenerate [a, b, a] arc when another entity makes the
+    drawing extent large.
+    """
+    radius = 10.0
+    span_deg = 359.9
+    arc_pts = g.trimesh.path.arc.to_threepoint(
+        [0.0, 0.0], radius, [0.0, g.np.radians(span_deg)]
+    )
+    vertices = g.np.vstack([arc_pts, [[far_x, 0.0], [far_x + 1.0, 0.0]]])
+    entities = [
+        g.trimesh.path.entities.Arc([0, 1, 2]),
+        g.trimesh.path.entities.Line([3, 4]),
+    ]
+    path = g.trimesh.path.Path2D(
+        entities=entities,
+        vertices=vertices,
+        vertex_attributes={"tag": g.np.arange(len(vertices))},
+        process=True,
+    )
+
+    assert len(path.entities) == 2
+    arc = path.entities[0]
+    assert arc.is_valid
+    assert not arc.closed
+    assert len(g.np.unique(arc.points)) == 3
+    assert len(path.vertex_attributes["tag"]) == len(path.vertices)
+
+    expected_length = 2.0 * g.np.pi * radius * (span_deg / 360.0) + 1.0
+    assert g.np.isfinite(path.length)
+    assert g.np.isclose(path.length, expected_length, rtol=1e-4)
+
+    bounds = path.bounds
+    assert g.np.all(g.np.isfinite(bounds))
+    assert g.np.allclose(bounds, [[-radius, -radius], [far_x + 1.0, radius]], atol=0.1)
+    arc_discrete = arc.discrete(path.vertices)
+    assert len(arc_discrete) >= 4
+    assert g.np.all(g.np.isfinite(arc_discrete))
+    assert isinstance(path.discrete, list)
+
+    # Repeated merge_vertices calls should remain valid and idempotent
+    path.merge_vertices()
+    assert len(path.entities) == 2
+    assert path.entities[0].is_valid
+    assert g.np.isclose(path.length, expected_length, rtol=1e-4)
+
+
+def test_merge_vertices_drops_coincident_arc():
+    vertices = g.np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 0.0]])
+    path = g.trimesh.path.Path2D(
+        entities=[g.trimesh.path.entities.Arc([0, 1, 2])],
+        vertices=vertices,
+        process=True,
+    )
+    assert len(path.entities) == 0
+
+
+def test_arc_center_coincident_points():
+    pts = g.np.array([[10.0, 0.0], [-10.0, 0.0], [10.0, 0.0]])
+    with g.pytest.raises(ValueError, match="coincident"):
+        g.trimesh.path.arc.arc_center(pts)
+    discrete = g.trimesh.path.arc.discretize_arc(pts)
+    assert discrete.shape == (3, 2)
+    assert g.np.all(g.np.isfinite(discrete))
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
 

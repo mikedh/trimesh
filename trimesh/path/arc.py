@@ -70,13 +70,15 @@ def arc_center(
     # perform radius calculation scaled to shortest edge
     # to avoid precision issues with small or large arcs
     scale = abc.min()
+    if scale < tol.zero:
+        raise ValueError("arc points are coincident!")
     # get the edge lengths scaled to the smallest
     edges = abc / scale
     # half the total length of the edges
     half = edges.sum() / 2.0
     # check the denominator for the radius calculation
     denom = half * np.prod(half - edges)
-    if denom < tol.merge:
+    if not np.isfinite(denom) or denom < tol.merge:
         raise ValueError("arc is colinear!")
     # find the radius and scale back after the operation
     radius = scale * ((np.prod(edges) / 4.0) / np.sqrt(denom))
