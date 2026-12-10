@@ -238,6 +238,28 @@ class DXFTest(g.unittest.TestCase):
         # DXF scales then rotates counterclockwise then translates
         assert g.np.allclose(path.vertices, [[10, 0], [10, 2]])
 
+    def test_insert_block_base_point(self):
+        # Insert the same block twice; the first reference scales and rotates it.
+        tags = "0 SECTION 2 BLOCKS 0 BLOCK 2 seg 10 10 20 5".split()
+        tags += "0 LINE 10 10 20 5 11 12 21 6 0 TEXT 1 label 10 10 20 5".split()
+        tags += "0 ENDBLK 0 ENDSEC".split()
+        tags += "0 SECTION 2 ENTITIES 0 INSERT 2 seg 10 100 20 200".split()
+        tags += "41 2 42 3 50 90 0 INSERT 2 seg 10 30 20 40".split()
+        tags += "0 ENDSEC 0 EOF".split()
+        path = g.trimesh.load_path(
+            g.trimesh.util.wrap_as_stream("\n".join(tags)), file_type="dxf"
+        )
+        points = [path.vertices[entity.points[:2]] for entity in path.entities]
+        g.np.testing.assert_allclose(
+            points,
+            [
+                [[100, 200], [97, 204]],
+                [[100, 200], [100, 202]],
+                [[30, 40], [32, 41]],
+                [[30, 40], [31, 40]],
+            ],
+        )
+
     def test_extrusion_mirror(self):
         # an extrusion of (0, 0, -1) maps OCS x to -WCS x
         z = ["210", "0", "220", "0", "230", "-1"]
