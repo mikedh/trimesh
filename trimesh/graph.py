@@ -855,6 +855,62 @@ def smooth_shade(mesh, angle: Number | None = None, facet_minarea: Number | None
         broke = np.setdiff1d(np.arange(len(mesh.faces)), unique)
         components.extend(broke.reshape((-1, 1)))
 
+    # A component can reconnect the two sides of a sharp crease
+    # through a distant smooth path (e.g. around the end of a
+    # fold), which would merge the crease vertices in the submesh
+    # and blend normals across the crease. Split those vertices
+    # on the source mesh before the submesh instead: for every
+    # vertex shared by the faces of a sharp pair that landed in
+    # the same component, duplicate it once per group of incident
+    # faces connected around the vertex through smooth edges only.
+    patch = np.zeros(len(mesh.faces), dtype=np.int64)
+    for index, component in enumerate(components):
+        patch[component] = index
+    sharp = mesh.face_adjacency[~angle_ok]
+    if len(sharp) > 0:
+        sharp = sharp[patch[sharp[:, 0]] == patch[sharp[:, 1]]]
+    if len(sharp) > 0:
+        # vertices shared by the faces of the remaining sharp pairs
+        pair_faces = mesh.faces[sharp]
+        equal = pair_faces[:, 0, :, None] == pair_faces[:, 1, None, :]
+        candidates = np.unique(pair_faces[:, 0][equal.any(axis=2)])
+        smooth_pairs = mesh.face_adjacency[angle_ok]
+        new_faces = mesh.faces.copy()
+        extra_source = []
+        for vertex in candidates:
+            incident = np.nonzero((mesh.faces == vertex).any(axis=1))[0]
+            groups = connected_components(smooth_pairs, min_len=1, nodes=incident)
+            if len(groups) < 2:
+                continue
+            # the first group keeps the existing vertex, every
+            # other group gets a duplicate of it
+            for group in groups[1:]:
+                rows = np.array(group, dtype=np.int64)
+                changed = new_faces[rows]
+                changed[mesh.faces[rows] == vertex] = len(mesh.vertices) + len(
+                    extra_source
+                )
+                new_faces[rows] = changed
+                extra_source.append(vertex)
+        if len(extra_source) > 0:
+            source = np.array(extra_source, dtype=np.int64)
+            # work on a copy so the source mesh is left unchanged
+            split = mesh.copy()
+            split.vertices = np.vstack([mesh.vertices, mesh.vertices[source]])
+            split.faces = new_faces
+            # duplicate per-vertex visual data along with the
+            # split vertices so the submesh can pick it up: this
+            # has to happen after the vertices are replaced as
+            # the visual setters check against the vertex count
+            uv = getattr(split.visual, "uv", None)
+            if uv is not None and len(uv) == len(mesh.vertices):
+                split.visual.uv = np.vstack([uv, uv[source]])
+            if getattr(split.visual, "kind", None) == "vertex":
+                colors = split.visual.vertex_colors
+                if len(colors) == len(mesh.vertices):
+                    split.visual.vertex_colors = np.vstack([colors, colors[source]])
+            mesh = split
+
     # get a submesh as a single appended Trimesh
     smooth = mesh.submesh(components, only_watertight=False, append=True)
     # store face indices from original mesh
