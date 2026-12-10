@@ -506,6 +506,9 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
                 i.points += len(vertices)
             vertices.extend(cv)
             entities.extend(ce)
+            # a 2D polyline is in the OCS like LWPOLYLINE
+            if float(polyline[0].get("230", 1)) < 0:
+                vertices[start:] = np.reshape(vertices[start:], (-1, 2)) * [-1, 1]
             # we no longer have an active polyline
             polyline = None
         elif entity_type == "TEXT":

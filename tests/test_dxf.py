@@ -247,17 +247,20 @@ class DXFTest(g.unittest.TestCase):
         tags += z + ["0", "LWPOLYLINE", "90", "2", "70", "0"]
         tags += ["10", "0", "20", "0", "42", "1", "10", "-10", "20", "0"]
         tags += z + ["0", "TEXT", "10", "-50", "20", "0", "40", "1", "1", "hi"]
-        tags += z + ["0", "ENDSEC", "0", "EOF"]
+        tags += z + ["0", "POLYLINE", "66", "1", "70", "0"]
+        tags += z + ["0", "VERTEX", "10", "-50", "20", "0", "0", "VERTEX", "10", "-60"]
+        tags += ["20", "5", "0", "SEQEND", "0", "ENDSEC", "0", "EOF"]
         path = g.trimesh.load_path(
             g.trimesh.util.wrap_as_stream("\n".join(tags)), file_type="dxf"
         )
-        arc, circle, bulge, text = path.entities
+        arc, circle, bulge, text, poly = path.entities
         v, h = path.vertices, 5 * g.np.sqrt(0.5)
         # ordered points check position and direction, matching ezdxf
         assert g.np.allclose(v[arc.points], [[45, 0], [50 - h, h], [50, 5]])
         assert g.np.allclose(v[circle.points], [[45, 0], [50, 5], [55, 0]])
         assert g.np.allclose(bulge.bounds(v), [[0, 0], [10, 5]])
         assert g.np.allclose(v[[text.origin, text.vector]], [[50, 0], [49, 0]])
+        assert g.np.allclose(v[poly.points], [[50, 0], [60, 5]])
 
     def test_extrusion_file(self):
         # from GDAL's autotest: the same shapes in each quadrant,
