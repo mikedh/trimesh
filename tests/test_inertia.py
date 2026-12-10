@@ -595,6 +595,22 @@ def test_mass_against_solidworks():
                 assert g.np.allclose(calc[key], truth[key], atol=1e-2)
 
 
+def test_empty_mass_properties():
+    # an empty mesh has zero mass properties so it adds nothing to a scene
+    props = g.trimesh.Trimesh().mass_properties
+    for value in (props.mass, props.volume, props.center_mass, props.inertia):
+        assert g.np.allclose(value, 0.0)
+    box = g.trimesh.creation.box(extents=[1, 2, 3])
+    box.apply_translation([1, 2, 3])
+    truth = g.trimesh.Scene(box)
+    scene = g.trimesh.Scene(box)
+    scene.add_geometry(
+        g.trimesh.Trimesh(), transform=g.trimesh.transformations.random_rotation_matrix()
+    )
+    for prop in ("center_mass", "moment_inertia", "volume"):
+        assert g.np.allclose(getattr(scene, prop), getattr(truth, prop)), prop
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     test_mass_against_solidworks()
