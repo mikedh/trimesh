@@ -183,8 +183,9 @@ def load_stl_ascii(file_obj: Stream) -> dict:
         # get the chunk of text with this particular solid
         solid = raw_lower[solid_start:solid_end]
 
-        # extract the vertices
-        vertex_text = solid.split("vertex")
+        # extract the vertices, but skip the header line: the solid name may
+        # contain the word "vertex"
+        vertex_text = solid.partition("\n")[2].split("vertex")
         vertices = np.fromstring(
             " ".join(line[: line.find("\n")] for line in vertex_text[1:]),
             sep=" ",
