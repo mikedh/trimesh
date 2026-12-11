@@ -63,8 +63,10 @@ class NSphereTest(g.unittest.TestCase):
         formats = g.trimesh.available_formats()
         for e in truth["models"]:
             # the truth is only valid for the exact model it was computed on
+            # normalize line endings as git converts text models on windows
             with open(g.os.path.join(g.dir_models, e["file"]), "rb") as f:
-                assert g.hashlib.sha256(f.read()).hexdigest() == e["sha256"], e["file"]
+                data = f.read().replace(b"\r\n", b"\n")
+            assert g.hashlib.sha256(data).hexdigest() == e["sha256"], e["file"]
         cases = (
             [
                 (

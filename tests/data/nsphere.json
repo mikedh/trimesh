@@ -8,7 +8,7 @@
    ],
    "file": "1002_tray_bottom.STL",
    "radius": 198.47675378117782,
-   "sha256": "9700c0df2263904f44101a456b27aefd5d8d733ef297d3a80566de2903c8fd67"
+   "sha256": "513a7bb3ec106a27b9c44492a60d44ea20b7f388ebd098c7ec273ea400692570"
   },
   {
    "center": [
@@ -38,7 +38,7 @@
    ],
    "file": "ADIS16480.STL",
    "radius": 0.03276781957958143,
-   "sha256": "04986531c03907943985378e66f5ca45731b2d7c07a3635886be7d9e7ac9e0e4"
+   "sha256": "dea1de7ba57741f3a35ad6a505e4b530f6fca216ee6c495f9b7e4c227ba9d825"
   },
   {
    "center": [
@@ -48,7 +48,7 @@
    ],
    "file": "AlphaBlendModeTest.glb",
    "radius": 4.436928837197911,
-   "sha256": "edf71b67eabfd65a6b6db7fb2b0a59d48b1f50e558751822c8377c262647f9a0"
+   "sha256": "9d511fcda215c867fe69e65e7eed74e016157afe7da2d25eeecf33d982137a1c"
   },
   {
    "center": [
@@ -68,7 +68,7 @@
    ],
    "file": "BoxTextured.glb",
    "radius": 0.8660254037844386,
-   "sha256": "cb5dbde10719fc84c2f2db4a071d9f64a1a679488a28f2c98765d0611ad5e0d1"
+   "sha256": "d14101b591031202a92c93ecaa482cd1a7b581f7cc6c6f3e9a32325fdf8b7b70"
   },
   {
    "center": [
@@ -88,7 +88,7 @@
    ],
    "file": "CesiumMilkTruck.glb",
    "radius": 2.815557664759764,
-   "sha256": "2f17d0f4f48f23cf9d6c8d117e8f5a9ab3e2374dfd8b2e207506438c2c0b0b84"
+   "sha256": "f0ca4b511fa7f6f9457d0f05d4286611e84eb7af275b1399c4df40c5959027e6"
   },
   {
    "center": [
@@ -98,7 +98,7 @@
    ],
    "file": "Duck.glb",
    "radius": 0.964624523132626,
-   "sha256": "65bf938f54d6073e619e76e007820bbf980cdc3dc0daec0d94830ffc4ae54ab5"
+   "sha256": "406d76947c87ec400f439924b75f027a042b291761598bae23037d65e18a5374"
   },
   {
    "center": [
@@ -108,7 +108,7 @@
    ],
    "file": "FM1_satellite.3DXML",
    "radius": 167.07169988539889,
-   "sha256": "7ff05256666d63199ac16aa041b2869acde06df3ee03d839b5c0436eee2663ee"
+   "sha256": "e33809ba4221539cc096d5ce0f45df644e4920aad0b8cf38c6947cb53734ed72"
   },
   {
    "center": [
@@ -268,7 +268,7 @@
    ],
    "file": "chair.zip",
    "radius": 0.472882943040786,
-   "sha256": "f04225eeae7dd1b7fc3487950533d9e0f7186c3704466301a774e86f0eee943a"
+   "sha256": "00c2c0d278d93af27cf0f563dc1899dc82f53d0c52a5121987a02b4cb8e59d50"
   },
   {
    "center": [
@@ -298,7 +298,7 @@
    ],
    "file": "counter.unitsmm.STL",
    "radius": 152.48468846908204,
-   "sha256": "770c966cd97988375f8429fe9dea5c0aef7bc0ffaa3db0cf3a0ea4749ab90774"
+   "sha256": "49edc560ccd490845cb97d18d14b86643accb1fbb2f6cb4d9f40a2c298fd2c08"
   },
   {
    "center": [
@@ -308,7 +308,7 @@
    ],
    "file": "counterX.3MF",
    "radius": 152.48468974065057,
-   "sha256": "497ff7038d40ec1e159085decb48eba3133e3c7cabe6ff6727bdbf2e399297b4"
+   "sha256": "02f1b60cc408b0fbb22a2bd92641ebda716f693357105f21ee1c7932e20e26ad"
   },
   {
    "center": [
@@ -318,7 +318,7 @@
    ],
    "file": "counterXP.3MF",
    "radius": 152.48468974065068,
-   "sha256": "4d1f9d19684dce264093a3de896aa26a7e8b4f4e23fbce174235d4ba6e670ef2"
+   "sha256": "c851c72db16c3ca28cdcf3be5954458c95ed9c7f91308b697fe8340919792a9a"
   },
   {
    "center": [
@@ -358,7 +358,7 @@
    ],
    "file": "cube_and_sphere_same_name.3mf",
    "radius": 50.71035609765038,
-   "sha256": "a668ed8189ea0439db6f4b9d34490e9712eff79a88bc2eeedf551923d698c57b"
+   "sha256": "5c2a1420441851537c4b8576ed6b725b1d29568f2cc277dcfc1dc4a0e258a1b4"
   },
   {
    "center": [
@@ -428,7 +428,7 @@
    ],
    "file": "cycloidal.3DXML",
    "radius": 55.18583410144744,
-   "sha256": "007751ab8639097ca146431b0d0c605a2523a269a8dbdc81facd966ddbc0a2de"
+   "sha256": "4f47b0a4d9ccd6b6ba8efa14e0ff7a488fa5ad00bfb66d571ef506ec4fc5b48b"
   },
   {
    "center": [
@@ -438,7 +438,7 @@
    ],
    "file": "cycloidal.ply",
    "radius": 1.1083794174709516,
-   "sha256": "d10f336ff4c4ca7f2c262b1fd880a2ac2bbe1ea60c072951f3f5003986481e5a"
+   "sha256": "07854c61e0df779117130a7b4958a7739d7926921f195bd28cceac41b0370c30"
   },
   {
    "center": [
@@ -468,7 +468,7 @@
    ],
    "file": "duck.zae",
    "radius": 96.46244977575867,
-   "sha256": "4f75c3ed25b3d6d8b632b1900c46360710d619d5e2a80f8b1ec827f0586a7213"
+   "sha256": "4a7b60b7986afe19016d312b4041ff310a1f4713b1f23d88a6879511596de4b4"
   },
   {
    "center": [
@@ -508,7 +508,7 @@
    ],
    "file": "featuretype.STEP",
    "radius": 0.07212213819499273,
-   "sha256": "3b161d0fd30d53303d9862c5b66c95f6ee21b75fd0165a3bd68e039a7f154db7"
+   "sha256": "14338fd3f932763285b2d8a97d4ba7f57cc97fb3673b9cf90ef4e933b20bf276"
   },
   {
    "center": [
@@ -548,7 +548,7 @@
    ],
    "file": "forearm.zae",
    "radius": 0.34150095458813023,
-   "sha256": "2b6cd5708afe4a9eb8426a40f9d14af9e29f466c8263ce2782df5c29b07513b7"
+   "sha256": "6e84fc2ce6574981c46af21050f908a1d94b0efa1a5f31022611c8e2e4abc82a"
   },
   {
    "center": [
@@ -578,7 +578,7 @@
    ],
    "file": "fuze.zip",
    "radius": 0.11085619597515488,
-   "sha256": "9733de2083e6a1de98e8821457a81ecb30eb9fe4cedef60e379a7a584a5c8468"
+   "sha256": "2efdd9a891d6a954b1f2a7bf7d10721dc674371122785a8e5af6c033b9e84bd4"
   },
   {
    "center": [
@@ -598,7 +598,7 @@
    ],
    "file": "groups.obj",
    "radius": 4.904623154714991,
-   "sha256": "918c913b48ff8eb96c375783e15e9b0192661d08706d743b5fb88fd1d6dc4ce2"
+   "sha256": "fc629eb9ce751c0c5a60a050bddf6dccb2eb426e9cb72dffa3742b32fbbd46e9"
   },
   {
    "center": [
@@ -658,7 +658,7 @@
    ],
    "file": "kinematic.tar.gz",
    "radius": 12.46916614799428,
-   "sha256": "9d03597b7b51347e0a017ccd5d37ab9efad058102fb526a18248fb5c14ba28f7"
+   "sha256": "7cfbbc89098cab558a8c8a916b707a83a056ee2b4ae43987b728efb1e510d977"
   },
   {
    "center": [
@@ -738,7 +738,7 @@
    ],
    "file": "multibody.stl",
    "radius": 0.6487549233477208,
-   "sha256": "d53e9c74e66080959e76297b864d68756a7e881e87ccbaf30cbe96a280a81d0d"
+   "sha256": "9835972874063af86ea7a13cad8207a2ecc223fc7a81c794668bb35bb1aecb5c"
   },
   {
    "center": [
@@ -748,7 +748,7 @@
    ],
    "file": "nancolor.obj",
    "radius": 0.8660254037844386,
-   "sha256": "924c91cb95b01d641b549ef385119407efcc922ffbb9fd2310451698c4abd32f"
+   "sha256": "9fd48f7324679ef47260edc02849aaedb41e9bf3a2f3577827f0d67c4971d453"
   },
   {
    "center": [
@@ -848,7 +848,7 @@
    ],
    "file": "pbr_cubes_emissive_spec_gloss.zip",
    "radius": 7.14142842854285,
-   "sha256": "6a7a1d7370f3022b600f0dc5af5db6a2c052457e515e82fe96a813b5fe26114b"
+   "sha256": "688c95a48a7972f4a29292d25780eb45a0c28728fc5273b2307e966d72af0f72"
   },
   {
    "center": [
@@ -958,7 +958,7 @@
    ],
    "file": "pyramid.zip",
    "radius": 0.24256385288017318,
-   "sha256": "5f11349ce7a746b7ee66a6a516db5560bb0ade28896f6a5c2084e04fd376c2ae"
+   "sha256": "0eabac32b1eca71c68785a5eb28ee67406dc6839bb53080573986fd49b8b871a"
   },
   {
    "center": [
@@ -968,7 +968,7 @@
    ],
    "file": "pyramids.3mf",
    "radius": 173.6740865744476,
-   "sha256": "f550d826d8780a6cd54db38211feeec15d4a461392da5ab8dae88b63341e9de5"
+   "sha256": "65391eb657b7ae450d1a9e6e93cab77adc05ea1e8d8bd85574249b5f6bcccaf3"
   },
   {
    "center": [
@@ -978,7 +978,7 @@
    ],
    "file": "quadknot.obj",
    "radius": 98.00333293875099,
-   "sha256": "03188bb460ac583e87048890de5a3382877d49e3aae8cb85ec6ea06b90d944a8"
+   "sha256": "6ce109e1395fb8e7d6e27630c3239db45a791805fae514984c4ab77b76d8408d"
   },
   {
    "center": [
@@ -998,7 +998,7 @@
    ],
    "file": "reference.obj",
    "radius": 99.19643236958213,
-   "sha256": "7fa7fd39ff2697602ca496348ffb27dae94a5e60f224998dfa4ee393ceca6e86"
+   "sha256": "066ccfd83b5b68a55bd695a1d95db3c7710338ee0373149a4495abd51e0fa3d4"
   },
   {
    "center": [
@@ -1038,7 +1038,7 @@
    ],
    "file": "rod.3DXML",
    "radius": 86.75946727137287,
-   "sha256": "52f42daf3ca2d0dbc8412208d716955c927bdd6ecfb47ea142743d6fa3dcc313"
+   "sha256": "9e4b837b66aee973dad98b72a3b7f1924bdd5d602eb3500c210724d311a034db"
   },
   {
    "center": [
@@ -1058,7 +1058,7 @@
    ],
    "file": "scenes.zip",
    "radius": 358.1799936688161,
-   "sha256": "77a4546d927d421850920979f0257dfed04687fbee6f26b82bf40239ebc95cab"
+   "sha256": "7260885f4472e3ea2f9640c6fa932db837fcfa17cd7eb1eeba3b42451dd46114"
   },
   {
    "center": [
@@ -1078,7 +1078,7 @@
    ],
    "file": "shoulder.zae",
    "radius": 0.08896525100251856,
-   "sha256": "96bcfe7f7cd7207b729ac8cc9c0089f9d44e637eb5776daa79930a48f68f7246"
+   "sha256": "b8c7b0400a2c3ee27f8778705934d9864c1eaceec5c99a10bef224f08b1fcf6f"
   },
   {
    "center": [
@@ -1178,7 +1178,7 @@
    ],
    "file": "torus.STL",
    "radius": 1.500000112979743,
-   "sha256": "91441a7f60479bda93c59dd88134da3b4f33d1df71729fe71e1b2ae989974da3"
+   "sha256": "fc36bf748bfc03965e01956fed1ef76dbec8d3bda8d0a1d816258f5a0726bb9e"
   },
   {
    "center": [
@@ -1258,7 +1258,7 @@
    ],
    "file": "wallhole.obj",
    "radius": 9.166666666666664,
-   "sha256": "1fbc5796c69f440c9f1e4052d3044095e9ec742a92cac4f909c7301f39c4e654"
+   "sha256": "35db1b9783ba57def5f903abc3ff0cb3ddbe09d70791c49357434c71684dc7ad"
   },
   {
    "center": [
