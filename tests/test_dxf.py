@@ -238,6 +238,99 @@ class DXFTest(g.unittest.TestCase):
         # DXF scales then rotates counterclockwise then translates
         assert g.np.allclose(path.vertices, [[10, 0], [10, 2]])
 
+    def test_nested_insert_transforms(self):
+        # outer block defined before inner block, with outer rotation
+        tags = ["0", "SECTION", "2", "BLOCKS"]
+        tags += ["0", "BLOCK", "2", "OUT"]
+        tags += ["0", "INSERT", "2", "IN", "10", "50", "20", "0"]
+        tags += ["0", "ENDBLK"]
+        tags += ["0", "BLOCK", "2", "IN"]
+        tags += ["0", "LINE", "10", "0", "20", "0", "11", "10", "21", "0"]
+        tags += ["0", "ENDBLK", "0", "ENDSEC"]
+        tags += ["0", "SECTION", "2", "ENTITIES"]
+        tags += ["0", "INSERT", "2", "OUT", "10", "0", "20", "0", "50", "90"]
+        tags += ["0", "ENDSEC", "0", "EOF"]
+        path = g.trimesh.load_path(
+            g.trimesh.util.wrap_as_stream("\n".join(tags)), file_type="dxf"
+        )
+        assert len(path.entities) == 1
+        assert g.np.isclose(path.length, 10.0)
+        assert g.np.allclose(path.vertices, [[0, 50], [0, 60]])
+
+        # nested rotations compose (45 deg inner + 30 deg outer = 75 deg)
+        tags_rot = ["0", "SECTION", "2", "BLOCKS"]
+        tags_rot += ["0", "BLOCK", "2", "IN"]
+        tags_rot += ["0", "LINE", "10", "0", "20", "0", "11", "10", "21", "0"]
+        tags_rot += ["0", "ENDBLK"]
+        tags_rot += ["0", "BLOCK", "2", "OUT"]
+        tags_rot += ["0", "INSERT", "2", "IN", "10", "0", "20", "0", "50", "45"]
+        tags_rot += ["0", "ENDBLK", "0", "ENDSEC"]
+        tags_rot += ["0", "SECTION", "2", "ENTITIES"]
+        tags_rot += ["0", "INSERT", "2", "OUT", "10", "0", "20", "0", "50", "30"]
+        tags_rot += ["0", "ENDSEC", "0", "EOF"]
+        path_rot = g.trimesh.load_path(
+            g.trimesh.util.wrap_as_stream("\n".join(tags_rot)), file_type="dxf"
+        )
+        rad = g.np.radians(75.0)
+        assert g.np.allclose(
+            path_rot.vertices, [[0, 0], [10 * g.np.cos(rad), 10 * g.np.sin(rad)]]
+        )
+
+    def test_nested_insert_base_points_and_cycle(self):
+        # nested BLOCK base points cancel out when matched by INSERT positions
+        tags = ["0", "SECTION", "2", "BLOCKS"]
+        tags += ["0", "BLOCK", "2", "A", "10", "1", "20", "1"]
+        tags += ["0", "LINE", "10", "1", "20", "1", "11", "11", "21", "1"]
+        tags += ["0", "ENDBLK"]
+        tags += ["0", "BLOCK", "2", "BB", "10", "5", "20", "0"]
+        tags += ["0", "INSERT", "2", "A", "10", "5", "20", "0"]
+        tags += ["0", "ENDBLK", "0", "ENDSEC"]
+        tags += ["0", "SECTION", "2", "ENTITIES"]
+        tags += ["0", "INSERT", "2", "BB", "10", "0", "20", "0"]
+        tags += ["0", "ENDSEC", "0", "EOF"]
+        path = g.trimesh.load_path(
+            g.trimesh.util.wrap_as_stream("\n".join(tags)), file_type="dxf"
+        )
+        assert len(path.entities) == 1
+        assert g.np.allclose(path.vertices, [[0, 0], [10, 0]])
+
+        # cyclic block references terminate cleanly without recursing forever
+        tags_cyc = ["0", "SECTION", "2", "BLOCKS"]
+        tags_cyc += ["0", "BLOCK", "2", "X"]
+        tags_cyc += ["0", "LINE", "10", "0", "20", "0", "11", "1", "21", "0"]
+        tags_cyc += ["0", "INSERT", "2", "Y", "10", "0", "20", "0"]
+        tags_cyc += ["0", "ENDBLK"]
+        tags_cyc += ["0", "BLOCK", "2", "Y"]
+        tags_cyc += ["0", "INSERT", "2", "X", "10", "0", "20", "0"]
+        tags_cyc += ["0", "ENDBLK", "0", "ENDSEC"]
+        tags_cyc += ["0", "SECTION", "2", "ENTITIES"]
+        tags_cyc += ["0", "INSERT", "2", "X", "10", "0", "20", "0"]
+        tags_cyc += ["0", "ENDSEC", "0", "EOF"]
+        path_cyc = g.trimesh.load_path(
+            g.trimesh.util.wrap_as_stream("\n".join(tags_cyc)), file_type="dxf"
+        )
+        assert len(path_cyc.entities) == 1
+        assert g.np.allclose(path_cyc.vertices, [[0, 0], [1, 0]])
+
+        # repeated inserts of blocks that produce no entities resolve in linear time
+        tags_dag = ["0", "SECTION", "2", "BLOCKS"]
+        levels = 20
+        for i in range(levels):
+            tags_dag += ["0", "BLOCK", "2", f"D{i}"]
+            tags_dag += ["0", "INSERT", "2", f"D{i + 1}", "10", "0", "20", "0"]
+            tags_dag += ["0", "INSERT", "2", f"D{i + 1}", "10", "1", "20", "0"]
+            tags_dag += ["0", "ENDBLK"]
+        tags_dag += ["0", "BLOCK", "2", f"D{levels}"]
+        tags_dag += ["0", "POINT", "10", "0", "20", "0"]
+        tags_dag += ["0", "ENDBLK", "0", "ENDSEC"]
+        tags_dag += ["0", "SECTION", "2", "ENTITIES"]
+        tags_dag += ["0", "INSERT", "2", "D0", "10", "0", "20", "0"]
+        tags_dag += ["0", "ENDSEC", "0", "EOF"]
+        path_dag = g.trimesh.load_path(
+            g.trimesh.util.wrap_as_stream("\n".join(tags_dag)), file_type="dxf"
+        )
+        assert len(path_dag.entities) == 0
+
     def test_extrusion_mirror(self):
         # an extrusion of (0, 0, -1) maps OCS x to -WCS x
         z = ["210", "0", "220", "0", "230", "-1"]
