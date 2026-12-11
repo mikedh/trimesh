@@ -261,7 +261,7 @@ def export_scene(scene, file_obj, file_type=None, resolver=None, **kwargs):
     elif file_type == "glb":
         data = export_glb(scene, **kwargs)
     elif file_type == "dict":
-        data = scene_to_dict(scene, *kwargs)
+        data = scene_to_dict(scene, **kwargs)
     elif file_type == "obj":
         # if we are exporting by name automatically create a
         # resolver which lets the exporter write assets like
