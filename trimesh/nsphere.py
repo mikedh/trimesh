@@ -8,7 +8,7 @@ circles, spheres, hyperspheres, etc.
 
 import numpy as np
 
-from . import convex, util
+from . import util
 from .constants import tol
 
 try:
@@ -48,7 +48,27 @@ def minimum_nsphere(obj):
     # reduce the input points or mesh to the vertices of the convex hull
     # since we are computing the furthest site triangulation this reduces
     # the input complexity substantially and returns the same value
-    points = convex.hull_points(obj)
+    try:
+        # meshes, point clouds and scenes cache their hull mesh
+        hull = obj.convex_hull
+        points, normals = hull.vertices, hull.face_normals
+        offsets = -(normals * hull.triangles[:, 0]).sum(axis=1)
+    except (AttributeError, spatial.QhullError):
+        points = np.asanyarray(getattr(obj, "vertices", obj), dtype=np.float64)
+        try:
+            hull = spatial.ConvexHull(points)
+        except spatial.QhullError:
+            # flat points: solve in the smaller subspace they span
+            origin = points.mean(axis=0)
+            _, singular, axes = np.linalg.svd(points - origin, full_matrices=False)
+            axes = axes[:-1][singular[:-1] > singular[0] * tol.merge]
+            # one point or a line is centered between its extremes
+            center = (points.min(axis=0) + points.max(axis=0)) / 2
+            if len(axes) > 1:
+                center = origin + minimum_nsphere((points - origin) @ axes.T)[0] @ axes
+            return center, util.row_norm(points - center).max()
+        points = hull.points[hull.vertices]
+        normals, offsets = hull.equations[:, :-1], hull.equations[:, -1]
 
     # we are scaling the mesh to a unit cube
     # this used to pass qhull_options 'QbB' to Voronoi however this had a bug somewhere
@@ -65,8 +85,9 @@ def minimum_nsphere(obj):
     fit_R = np.sqrt(fit_distance.max()) * points_scale
     fit_C = (fit_C * points_scale) + points_origin
 
-    if fit_E < tol.merge:
-        # points were on an n-sphere so just return fit
+    # points on an n-sphere are only its minimum if their hull holds the center
+    plane_distance = normals @ fit_C + offsets
+    if fit_E < tol.merge and (plane_distance <= tol.merge * points_scale).all():
         return fit_C, fit_R
 
     # half of any real pair distance is no bigger than the answer
@@ -77,11 +98,17 @@ def minimum_nsphere(obj):
     # the furthest-site Delaunay is dual to the furthest-site Voronoi
     # the points that touch the smallest ball always form one face
     # (edge, triangle, tetrahedron...) of one of these simplices
-    try:
-        simplices = spatial.Delaunay(points, furthest_site=True).simplices
-    except spatial.QhullError:
-        # qhull can't triangulate points that are nearly all on one sphere
-        return fit_C, fit_R
+    if len(points) == dimension + 1:
+        # a single simplex is too few points for qhull to triangulate
+        simplices = np.arange(dimension + 1)[None]
+    else:
+        try:
+            simplices = spatial.Delaunay(points, furthest_site=True).simplices
+        except spatial.QhullError:
+            # qhull can't triangulate points that are nearly all on one sphere
+            simplices = spatial.Delaunay(
+                points, furthest_site=True, qhull_options="QJ"
+            ).simplices
     # the touching face holds its center, so two of its corners make
     # a right or wider angle there and are at least sqrt(2) * radius apart
     pair_a, pair_b = np.triu_indices(dimension + 1, 1)

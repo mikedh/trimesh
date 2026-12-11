@@ -58,23 +58,38 @@ class NSphereTest(g.unittest.TestCase):
         assert g.np.isclose(radius, g.np.linalg.norm(points, axis=1).max())
 
     def test_truth(self):
-        # radius and center from https://github.com/hbf/miniball
+        # radius and center from https://github.com/hbf/miniball or analytic truth
         truth = g.data["nsphere"]
-        cases = [
-            (
-                e["file"],
-                g.np.vstack([m.vertices for m in g.get_scene(e["file"]).dump()]),
-                e,
-            )
-            for e in truth["models"]
-        ] + [(e["name"], g.np.array(e["points"]), e) for e in truth["synthetic"]]
+        formats = g.trimesh.available_formats()
+        for e in truth["models"]:
+            # the truth is only valid for the exact model it was computed on
+            with open(g.os.path.join(g.dir_models, e["file"]), "rb") as f:
+                assert g.hashlib.sha256(f.read()).hexdigest() == e["sha256"], e["file"]
+        cases = (
+            [
+                (
+                    e["file"],
+                    g.np.vstack([m.vertices for m in g.get_scene(e["file"]).dump()]),
+                    e,
+                )
+                for e in truth["models"]
+                if g.trimesh.util.split_extension(e["file"]).lower() in formats
+            ]
+            + [(e["name"], g.SeededPoints.parse(e).points, e) for e in truth["seeded"]]
+            + [(e["name"], g.np.array(e["points"]), e) for e in truth["synthetic"]]
+        )
 
         for name, points, entry in cases:
-            center, radius = g.trimesh.nsphere.minimum_nsphere(points)
-            # the ball holds every point and is no bigger than the true smallest ball
-            farthest = g.np.linalg.norm(points - center, axis=1).max()
-            assert farthest <= radius + 1e-12 * g.np.abs(points).max(), name
-            assert abs(radius - entry["radius"]) <= 1e-9 * entry["radius"], name
+            # 3D points also go through the cached hull of a point cloud
+            inputs = [points]
+            if points.shape[1] == 3:
+                inputs.append(g.trimesh.PointCloud(points))
+            for obj in inputs:
+                center, radius = g.trimesh.nsphere.minimum_nsphere(obj)
+                # the ball holds every point and is no bigger than the true smallest ball
+                farthest = g.np.linalg.norm(points - center, axis=1).max()
+                assert farthest <= radius + 1e-12 * g.np.abs(points).max(), name
+                assert abs(radius - entry["radius"]) <= 1e-9 * entry["radius"], name
 
     def test_isnsphere(self):
         # make sure created spheres are uv sphere
