@@ -1,5 +1,7 @@
+import copy
 import io
 import pickle
+from itertools import combinations
 
 import numpy as np
 import pytest
@@ -93,6 +95,24 @@ def test_optional_scalar_storage(field, value):
     assert hash(material) == hash(duplicate)
 
 
+def test_numeric_constructor_matches_setters():
+    inputs = {
+        "metallicFactor": "-0.0",
+        "roughnessFactor": 0.25,
+        "alphaCutoff": "0.5",
+        "doubleSided": 0,
+    }
+    for count in range(len(inputs) + 1):
+        for names in combinations(inputs, count):
+            fields = {"doubleSided": None, **{k: inputs[k] for k in names}}
+            built = PBRMaterial(**fields)
+            edited = PBRMaterial(doubleSided=None)
+            for key, value in fields.items():
+                setattr(edited, key, value)
+            assert hash(built) == hash(edited)
+            assert all(getattr(built, k) == getattr(edited, k) for k in inputs)
+
+
 def test_hash_tracks_in_place_edits():
     image = Image.new("RGB", (2, 3), "white")
     material = PBRMaterial(baseColorTexture=image, baseColorFactor=[1, 2, 3, 255])
@@ -106,6 +126,89 @@ def test_hash_tracks_in_place_edits():
     rgb[0] = 5
     assert hash(material) != changed
     assert hash(duplicate) == initial
+
+
+class _TaggedMaterial(PBRMaterial):
+    __slots__ = ("tag",)
+
+
+def test_pickle_subclass_and_independent_materials():
+    first = _TaggedMaterial()
+    first.tag = "first"
+    first.source = "asset"
+    second = PBRMaterial()
+    textured = PBRMaterial(baseColorTexture=Image.new("RGB", (2, 2)))
+    first, second, textured = pickle.loads(pickle.dumps((first, second, textured)))
+
+    assert (first.tag, first.source) == ("first", "asset")
+    first.metallicFactor = 0.25
+    first.name = "changed"
+    assert second.name is None
+    assert second.metallicFactor is None
+    assert textured.metallicFactor is None
+
+
+def test_subclass_setters_see_fields_in_constructor_order():
+    observed = []
+
+    class ObservingMaterial(PBRMaterial):
+        @PBRMaterial.emissiveFactor.setter
+        def emissiveFactor(self, value):
+            observed.append(self.doubleSided)
+            PBRMaterial.emissiveFactor.fset(self, value)
+
+    material = ObservingMaterial()
+    assert observed == [None]
+    assert material.doubleSided is False
+
+
+@pytest.mark.parametrize("serialize", [False, True])
+def test_shallow_copy_shares_material_fields(serialize):
+    original = PBRMaterial()
+    shallow = copy.copy(original)
+    if serialize:
+        original, shallow = pickle.loads(pickle.dumps((original, shallow)))
+    original.metallicFactor = 0.25
+    assert shallow.metallicFactor == 0.25
+    shallow.metallicFactor = 0.75
+    assert original.metallicFactor == 0.75
+    shallow.metallicFactor = None
+    assert original.metallicFactor is None
+    assert PBRMaterial().metallicFactor is None
+
+
+def test_field_order_after_edits():
+    texture = Image.new("RGB", (2, 2))
+    material = PBRMaterial(name="paint", occlusionTexture=texture, alphaCutoff=0.5)
+    material.alphaCutoff = None
+    material.doubleSided = None
+    material.metallicFactor = 0.0
+    expected = PBRMaterial(
+        metallicFactor=0.0, occlusionTexture=texture, name="paint", doubleSided=None
+    )
+    assert hash(material) == hash(expected)
+    assert material.occlusionTexture is texture
+    material.metallicFactor = None
+    material.name = None
+    assert hash(material) == hash(PBRMaterial(occlusionTexture=texture, doubleSided=None))
+
+
+def test_load_datastore_material():
+    from trimesh.visual.material import _MaterialField
+
+    data = trimesh.caching.DataStore()
+    data["scalars"] = [[1.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
+    name = _MaterialField()
+    name.value = "paint"
+    data.data["name"] = name
+    material = PBRMaterial.__new__(PBRMaterial)
+    material._data = data
+
+    restored = pickle.loads(pickle.dumps(material))
+    expected = PBRMaterial(name="paint", metallicFactor=0.0, doubleSided=None)
+    assert restored.metallicFactor == 0.0
+    assert restored.doubleSided is None
+    assert hash(restored) == hash(expected)
 
 
 def test_load_legacy_material():
