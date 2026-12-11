@@ -312,6 +312,25 @@ class DXFTest(g.unittest.TestCase):
         assert len(path_cyc.entities) == 1
         assert g.np.allclose(path_cyc.vertices, [[0, 0], [1, 0]])
 
+        # repeated inserts of blocks that produce no entities resolve in linear time
+        tags_dag = ["0", "SECTION", "2", "BLOCKS"]
+        levels = 20
+        for i in range(levels):
+            tags_dag += ["0", "BLOCK", "2", f"D{i}"]
+            tags_dag += ["0", "INSERT", "2", f"D{i + 1}", "10", "0", "20", "0"]
+            tags_dag += ["0", "INSERT", "2", f"D{i + 1}", "10", "1", "20", "0"]
+            tags_dag += ["0", "ENDBLK"]
+        tags_dag += ["0", "BLOCK", "2", f"D{levels}"]
+        tags_dag += ["0", "POINT", "10", "0", "20", "0"]
+        tags_dag += ["0", "ENDBLK", "0", "ENDSEC"]
+        tags_dag += ["0", "SECTION", "2", "ENTITIES"]
+        tags_dag += ["0", "INSERT", "2", "D0", "10", "0", "20", "0"]
+        tags_dag += ["0", "ENDSEC", "0", "EOF"]
+        path_dag = g.trimesh.load_path(
+            g.trimesh.util.wrap_as_stream("\n".join(tags_dag)), file_type="dxf"
+        )
+        assert len(path_dag.entities) == 0
+
     def test_extrusion_mirror(self):
         # an extrusion of (0, 0, -1) maps OCS x to -WCS x
         z = ["210", "0", "220", "0", "230", "-1"]

@@ -194,12 +194,12 @@ def _load_blocks(blob_block, blob_block_raw):
         raw_blocks[name_rows[0]] = (b_blob[header_end:], b_raw[header_end:], base)
 
     blocks = {}
-    resolving = set()
+    visited = set()
 
     def resolve_block(name):
-        if name in blocks or name in resolving or name not in raw_blocks:
+        if name in visited or name not in raw_blocks:
             return
-        resolving.add(name)
+        visited.add(name)
         try:
             body, body_raw, base = raw_blocks[name]
             if len(body) == 0:
@@ -217,8 +217,6 @@ def _load_blocks(blob_block, blob_block_raw):
                 blocks[name] = (v, e)
         except BaseException:
             pass
-        finally:
-            resolving.discard(name)
 
     for name in raw_blocks:
         resolve_block(name)
