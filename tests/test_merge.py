@@ -48,6 +48,18 @@ class MargeTest(g.unittest.TestCase):
         assert copied.referenced_vertices.sum() == 8
 
 
+def test_update_vertices_removes_incident_faces():
+    mesh = g.trimesh.creation.box()
+    mesh.face_attributes["index"] = g.np.arange(len(mesh.faces))
+    keep = mesh.face_normals[:, 0] > 0
+    triangles = mesh.triangles[keep]
+
+    mesh.update_vertices(mesh.vertices[:, 0] > 0)
+
+    assert g.np.array_equal(mesh.triangles, triangles)
+    assert g.np.array_equal(mesh.face_attributes["index"], g.np.flatnonzero(keep))
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     g.unittest.main()
