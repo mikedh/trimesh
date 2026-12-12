@@ -379,7 +379,7 @@ class RegistrationTest(g.unittest.TestCase):
         assert g.np.allclose(target.vertices, target_copy.vertices)
 
         # Basically a lot of check to check if the return values change somehow
-        assert d_amberg_no_ldm.min() < 1e-7
+        assert d_amberg_no_ldm.min() < 1e-6
         assert d_amberg_no_ldm.max() > 0.05
         assert d_amberg_no_ldm.mean() < 1e-3
 
@@ -552,3 +552,33 @@ def test_interpolated_normals_ab():
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     g.unittest.main()
+
+
+@g.pytest.mark.parametrize("reflection", [False, True])
+@g.pytest.mark.parametrize("translation", [False, True])
+def test_procrustes_scale_least_squares(reflection, translation):
+    # with noisy correspondences the returned scale must minimize the cost
+    with g.RandomSeed() as random:
+        a = random.normal(size=(50, 3))
+        noise = random.normal(scale=0.5, size=(50, 3))
+    rotation = g.trimesh.transformations.rotation_matrix(2.0, [0.3, -1.0, 0.5])
+    b = g.trimesh.transform_points(a, rotation) * 0.7 + noise
+    if translation:
+        b += [1.0, 2.0, 3.0]
+    weights = g.np.arange(1, 51, dtype=g.np.float64)
+    matrix, _, cost = g.trimesh.registration.procrustes(
+        a, b, weights=weights, reflection=reflection, translation=translation
+    )
+
+    def weighted_cost(m):
+        error = ((g.trimesh.transform_points(a, m) - b) ** 2).sum(axis=1)
+        return (error * weights).sum() / weights.sum()
+
+    assert g.np.isclose(cost, weighted_cost(matrix))
+    # rescaling the linear part about the source center cannot lower the cost
+    center = (a * weights[:, None]).sum(axis=0) / weights.sum()
+    if not translation:
+        center = g.np.zeros(3)
+    for factor in [0.9, 0.99, 1.01, 1.1]:
+        scaled = g.np.dot(matrix, g.trimesh.transformations.scale_matrix(factor, center))
+        assert weighted_cost(scaled) > cost

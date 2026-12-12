@@ -314,11 +314,17 @@ def procrustes(
         # no reflection allowed, so determinant must be 1.0
         R = np.dot(np.dot(u, np.diag([1, 1, np.linalg.det(np.dot(u, vh))])), vh)
 
+    # the least-squares scale is (bscale/ascale) * trace(R.T @ target)
+    # (Umeyama 1991, eq. 42); the ratio of spreads alone overestimates it
+    s = bscale / ascale
+    if scale:
+        s *= np.trace(np.dot(R.T, target))
+
     # Compute our 4D transformation matrix encoding
-    # a -> (R @ (a - acenter)/ascale) * bscale + bcenter
-    #    = (bscale/ascale)R @ a + (bcenter - (bscale/ascale)R @ acenter)
-    translation = bcenter - (bscale / ascale) * np.dot(R, acenter)
-    matrix = np.hstack((bscale / ascale * R, translation.reshape(-1, 1)))
+    # a -> s * R @ (a - acenter) + bcenter
+    #    = s * R @ a + (bcenter - s * R @ acenter)
+    translation = bcenter - s * np.dot(R, acenter)
+    matrix = np.hstack((s * R, translation.reshape(-1, 1)))
     matrix = np.vstack((matrix, np.array([0.0] * (a.shape[1]) + [1.0]).reshape(1, -1)))
 
     if return_cost:
