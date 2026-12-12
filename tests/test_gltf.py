@@ -409,6 +409,18 @@ class GLTFTest(g.unittest.TestCase):
         c = a.copy()
         assert g.np.allclose(c.geometry["Cube"].visual.face_materials, truth)
 
+    def test_primitive_names_deterministic(self):
+        # a mesh with several primitives gets one frame per primitive
+        # and those frame names should be the same on every load
+        names = [
+            sorted(g.get_mesh("rgb_cube_with_primitives.gltf").graph.nodes_geometry)
+            for _ in range(2)
+        ]
+        assert names[0] == names[1]
+        assert len(names[0]) == 3
+        # the new frames shouldn't collide with other node names
+        assert len(set(names[0])) == 3
+
     def test_merge_primitives_skip_materials(self):
         # no primitive has a visual with `skip_materials`
         a = g.get_mesh(

@@ -1872,6 +1872,9 @@ def _read_buffers(
     # traversal edges are seeded as (DEFAULT_BASE_FRAME, index) so the
     # index-keyed dict intentionally holds one string key for the base
     names[DEFAULT_BASE_FRAME] = DEFAULT_BASE_FRAME
+    # every frame name in use, so that the frames added for
+    # multi-primitive meshes can't collide with file node names
+    frame_names = set(names.values())
 
     # visited, kwargs for scene.graph.update
     graph = deque()
@@ -1991,9 +1994,11 @@ def _read_buffers(
                     # no transformations
                     kwargs["matrix"] = _EYE
                     kwargs["frame_from"] = names[b]
-                    # if we have more than one primitive assign a new UUID
-                    # frame name for the primitives after the first one
-                    frame_to = f"{names[b]}_{util.unique_id(length=6)}"
+                    # give each primitive its own frame with a name that
+                    # is derived from the node name so it is the same
+                    # every time the file is loaded
+                    frame_to = unique_name(names[b], frame_names, counts=name_counts)
+                    frame_names.add(frame_to)
                     kwargs["frame_to"] = frame_to
                     # append the edge with the mesh frame
                     graph.append(kwargs.copy())
