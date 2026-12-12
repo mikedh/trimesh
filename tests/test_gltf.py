@@ -509,6 +509,37 @@ class GLTFTest(g.unittest.TestCase):
             assert sum(len(m.faces) for m in meshes) == 2
             assert len(s.geometry) - len(meshes) == 1
 
+    def test_lines(self):
+        # GL_LINES are independent segments between pairs of vertices
+        # so a loaded path may only contain exactly those segments
+        def segments(path):
+            # every segment of a path with nonzero length as (n, 2, 3)
+            seg = g.np.vstack(
+                [
+                    g.trimesh.util.stack_lines(e.discrete(path.vertices))
+                    for e in path.entities
+                ]
+            ).reshape((-1, 2, 3))
+            return seg[(seg[:, 0] != seg[:, 1]).any(axis=1)]
+
+        # a segment and a closed triangle that don't touch each other
+        Line = g.trimesh.path.entities.Line
+        source = g.trimesh.path.Path3D(
+            entities=[Line([0, 1]), Line([2, 3, 4, 2])],
+            vertices=[[0, 0, 0], [1, 0, 0], [0, 5, 0], [1, 5, 0], [1, 9, 0]],
+        )
+        (loaded,) = g.from_glb_bytes(g.to_glb_bytes(source)).geometry.values()
+        assert g.np.array_equal(segments(loaded), segments(source))
+        assert g.np.isclose(loaded.length, source.length)
+        assert len(loaded.entities) == len(source.entities)
+
+        # indexed lines: the two primitives are one segment each
+        line = {"attributes": {"POSITION": 0}, "mode": 1}
+        glb = self._primitives_glb([dict(line, indices=3), dict(line, indices=4)])
+        a, b = g.from_glb_bytes(glb).geometry.values()
+        assert g.np.array_equal(segments(a), [[[0, 0, 0], [0, 0, 1]]])
+        assert g.np.array_equal(segments(b), [[[1, 0, 0], [0, 1, 0]]])
+
     def test_merge_primitives_materials_roundtrip(self):
         # test to see if gltf loaded with `merge_primitives`
         # and then exported back

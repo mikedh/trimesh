@@ -1659,7 +1659,18 @@ def _read_buffers(
                     from ...path.entities import Line
 
                     kwargs["vertices"] = access[attr["POSITION"]]
-                    kwargs["entities"] = [Line(points=np.arange(len(kwargs["vertices"])))]
+                    # GL_LINES are independent segments between pairs of vertices
+                    if "indices" in p:
+                        points = access[p["indices"]].reshape(-1)
+                    else:
+                        points = np.arange(len(kwargs["vertices"]))
+                    # start a new polyline where a segment doesn't
+                    # begin at the position the previous one ended
+                    ends = kwargs["vertices"][points]
+                    split = (ends[1:-1:2] != ends[2::2]).any(axis=1).nonzero()[0]
+                    kwargs["entities"] = [
+                        Line(points=i) for i in np.split(points, split * 2 + 2)
+                    ]
 
                     # custom attributes starting with a `_`
                     custom = {
