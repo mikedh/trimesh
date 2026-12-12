@@ -173,14 +173,26 @@ class TextureVisuals(Visuals):
         visual : TextureVisuals
           Visuals for the requested faces
         """
+        indices = (
+            np.unique(self.mesh.faces[face_index].flatten())
+            if self.vertex_attributes
+            else None
+        )
         uv = self.uv
         if uv is not None:
-            uv = uv[np.unique(self.mesh.faces[face_index].flatten())]
+            uv = uv[indices]
         if copy_material:
-            return self.copy(uv)
-        return TextureVisuals(
-            uv=uv, material=self.material, face_materials=copy.copy(self.face_materials)
-        )
+            visual = self.copy(uv)
+        else:
+            visual = TextureVisuals(
+                uv=uv,
+                material=self.material,
+                face_materials=copy.copy(self.face_materials),
+            )
+        for key, value in self.vertex_attributes.items():
+            if key != "uv":
+                visual.vertex_attributes[key] = value[indices]
+        return visual
 
     def update_vertices(self, mask):
         """
