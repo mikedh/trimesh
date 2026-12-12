@@ -10,6 +10,7 @@ import io
 import json
 import copy
 import time
+import hashlib
 import pickle
 import shutil
 import timeit
@@ -36,6 +37,7 @@ from trimesh.base import Trimesh
 from trimesh.constants import tol, tol_path
 from collections import deque
 from copy import deepcopy
+from dataclasses import dataclass, fields
 from http.server import SimpleHTTPRequestHandler
 import socketserver
 
@@ -254,6 +256,71 @@ class RandomSeed:
         # always restore even if the body raised
         np.random.set_state(self._state)
         return False
+
+
+@dataclass
+class SeededPoints:
+    """
+    Points regenerated bit-identically from a named bit generator and seed,
+    so test data can store a recipe instead of the points themselves.
+    """
+
+    # name of a `numpy.random` BitGenerator, i.e. "PCG64"
+    rng: str
+    seed: int
+    count: int
+    dimension: int
+    # the first generated point, checked for exact equality
+    # it is only `None` while authoring a new recipe
+    first: list[float] | None
+    # project onto the unit sphere before noise, scale and offset
+    shell: bool = False
+    # relative radial noise
+    noise: float = 0.0
+    scale: float | list[float] = 1.0
+    offset: float | list[float] = 0.0
+
+    @staticmethod
+    def parse(values: dict) -> "SeededPoints":
+        """
+        Parse from a dict, ignoring keys that are not fields.
+
+        Parameters
+        -------------
+        values
+          Recipe with every field without a default, i.e. from JSON.
+
+        Returns
+        -------------
+        parsed
+          The recipe as a `SeededPoints`.
+        """
+        names = {f.name for f in fields(SeededPoints)}
+        return SeededPoints(**{k: v for k, v in values.items() if k in names})
+
+    @property
+    def points(self) -> np.ndarray:
+        """
+        Generate the points, asserting they are bit-identical to `first`.
+
+        Returns
+        -------------
+        points : (count, dimension) float
+          Points generated from the recipe.
+        """
+        # the raw stream mapped to [-1, 1) with the top 53 bits so no
+        # numpy distribution code is involved: every operation is exact
+        # or elementwise so the result is identical on every platform
+        bits = getattr(np.random, self.rng)(self.seed)
+        raw = bits.random_raw(self.count * (self.dimension + 1))
+        unit = ((raw >> 11) * 2.0**-52 - 1.0).reshape(self.count, self.dimension + 1)
+        points = unit[:, : self.dimension]
+        if self.shell:
+            points /= np.sqrt((points**2).sum(axis=1))[:, None]
+        points *= 1.0 + self.noise * unit[:, self.dimension :]
+        points = points * self.scale + self.offset
+        assert self.first is None or points[0].tolist() == self.first, points[0]
+        return points
 
 
 # `random` is a fixed source: pin the values rather than checking it

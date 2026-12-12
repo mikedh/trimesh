@@ -8,8 +8,8 @@ circles, spheres, hyperspheres, etc.
 
 import numpy as np
 
-from . import convex, util
-from .constants import log, tol
+from . import util
+from .constants import tol
 
 try:
     # scipy is a soft dependency
@@ -27,10 +27,10 @@ def minimum_nsphere(obj):
     """
     Compute the minimum n- sphere for a mesh or a set of points.
 
-    Uses the fact that the minimum n- sphere will be centered at one of
-    the vertices of the furthest site voronoi diagram, which is n*log(n)
-    but should be pretty fast due to using the scipy/qhull implementations
-    of convex hulls and voronoi diagrams.
+    Uses the fact that the minimum n- sphere will be centered at the
+    circumcenter of one face of the furthest site Delaunay triangulation,
+    which is n*log(n) but should be pretty fast due to using the
+    scipy/qhull implementations of convex hulls and triangulations.
 
     Parameters
     ----------
@@ -46,9 +46,29 @@ def minimum_nsphere(obj):
     """
 
     # reduce the input points or mesh to the vertices of the convex hull
-    # since we are computing the furthest site voronoi diagram this reduces
+    # since we are computing the furthest site triangulation this reduces
     # the input complexity substantially and returns the same value
-    points = convex.hull_points(obj)
+    try:
+        # meshes, point clouds and scenes cache their hull mesh
+        hull = obj.convex_hull
+        points, normals = hull.vertices, hull.face_normals
+        offsets = -(normals * hull.triangles[:, 0]).sum(axis=1)
+    except (AttributeError, spatial.QhullError):
+        points = np.asanyarray(getattr(obj, "vertices", obj), dtype=np.float64)
+        try:
+            hull = spatial.ConvexHull(points)
+        except spatial.QhullError:
+            # flat points: solve in the smaller subspace they span
+            origin = points.mean(axis=0)
+            _, singular, axes = np.linalg.svd(points - origin, full_matrices=False)
+            axes = axes[:-1][singular[:-1] > singular[0] * tol.merge]
+            # one point or a line is centered between its extremes
+            center = (points.min(axis=0) + points.max(axis=0)) / 2
+            if len(axes) > 1:
+                center = origin + minimum_nsphere((points - origin) @ axes.T)[0] @ axes
+            return center, util.row_norm(points - center).max()
+        points = hull.points[hull.vertices]
+        normals, offsets = hull.equations[:, :-1], hull.equations[:, -1]
 
     # we are scaling the mesh to a unit cube
     # this used to pass qhull_options 'QbB' to Voronoi however this had a bug somewhere
@@ -57,55 +77,78 @@ def minimum_nsphere(obj):
     points_scale = np.ptp(points, axis=0).min()
     points = (points - points_origin) / points_scale
 
-    # if all of the points are on an n-sphere already the voronoi
-    # method will fail so we check a least squares fit before
-    # bothering to compute the voronoi diagram
+    # if all of the points are on an n-sphere already the triangulation
+    # will fail so we check a least squares fit before bothering with it
     fit_C, fit_R, fit_E = fit_nsphere(points)
+    fit_distance = ((points - fit_C) ** 2).sum(axis=1)
     # return fit radius and center to global scale
-    fit_R = (((points - fit_C) ** 2).sum(axis=1).max() ** 0.5) * points_scale
+    fit_R = np.sqrt(fit_distance.max()) * points_scale
     fit_C = (fit_C * points_scale) + points_origin
 
-    if fit_E < 1e-6:
-        # points were on an n-sphere so just return fit
+    # points on an n-sphere are only its minimum if their hull holds the center
+    plane_distance = normals @ fit_C + offsets
+    if fit_E < tol.merge and (plane_distance <= tol.merge * points_scale).all():
         return fit_C, fit_R
 
-    # calculate a furthest site voronoi diagram
-    # this will fail if the points are ALL on the surface of
-    # the n-sphere but hopefully the least squares check caught those cases
-    # , qhull_options='QbB Pp')
-    voronoi = spatial.Voronoi(points, furthest_site=True)
+    # half of any real pair distance is no bigger than the answer
+    far = points[fit_distance.argmax()]
+    radius_low = np.sqrt(((points - far) ** 2).sum(axis=1).max()) / 2
 
-    # find the maximum radius^2 point for each of the voronoi vertices
-    # this is worst case quite expensive but we have taken
-    # convex hull to reduce n for this operation
-    # we are doing comparisons on the radius squared then rooting once
-    try:
-        # cdist is massivly faster than looping or tiling methods
-        # although it does create an extremely large intermediate array
-        # first, get an order of magnitude memory size estimate
-        # a float64 would be 8 bytes per entry plus overhead
-        memory_estimate = len(voronoi.vertices) * len(points) * 9
-        # if this `cdist` would require more than 4gb of memory fall
-        # back to the more memory-efficent but much slower loop
-        if memory_estimate > 4e9:
-            raise MemoryError
-        radii_2 = spatial.distance.cdist(
-            voronoi.vertices, points, metric="sqeuclidean"
-        ).max(axis=1)
-    except MemoryError:
-        # log the MemoryError
-        log.warning("MemoryError: falling back to slower check!")
-        # fall back to a potentially very slow list comprehension
-        radii_2 = np.array(
-            [((points - v) ** 2).sum(axis=1).max() for v in voronoi.vertices]
-        )
+    dimension = points.shape[1]
+    # the furthest-site Delaunay is dual to the furthest-site Voronoi
+    # the points that touch the smallest ball always form one face
+    # (edge, triangle, tetrahedron...) of one of these simplices
+    if len(points) == dimension + 1:
+        # a single simplex is too few points for qhull to triangulate
+        simplices = np.arange(dimension + 1)[None]
+    else:
+        try:
+            simplices = spatial.Delaunay(points, furthest_site=True).simplices
+        except spatial.QhullError:
+            # qhull can't triangulate points that are nearly all on one sphere
+            simplices = spatial.Delaunay(
+                points, furthest_site=True, qhull_options="QJ"
+            ).simplices
+    # the touching face holds its center, so two of its corners make
+    # a right or wider angle there and are at least sqrt(2) * radius apart
+    pair_a, pair_b = np.triu_indices(dimension + 1, 1)
+    span = points[simplices[:, pair_a]] - points[simplices[:, pair_b]]
+    longest = (span**2).sum(axis=2).max(axis=1)
+    simplices = simplices[longest >= 2 * radius_low**2 * (1 - tol.zero)]
 
-    # we want the smallest sphere so take the min of the radii
-    radii_idx = radii_2.argmin()
+    # each row picks one face of a simplex: bit `i` set means use corner `i`
+    # a ball touches at least two points so skip rows with fewer bits
+    corners = np.arange(dimension + 1)
+    use = (np.arange(2 ** (dimension + 1))[:, None] >> corners & 1).astype(bool)
+    use = use[use.sum(axis=1) > 1]
+    # fill unused slots with the first used corner so every face
+    # has the same number of points and a repeat adds nothing
+    face_index = np.where(use, corners, use.argmax(axis=1)[:, None])
+    index = simplices[:, face_index].reshape(-1, dimension + 1)
 
-    # return voronoi radius and center to global scale
-    radius_v = np.sqrt(radii_2[radii_idx]) * points_scale
-    center_v = (voronoi.vertices[radii_idx] * points_scale) + points_origin
+    # the center of the circle through a face is `first + weights @ edges`
+    # where every corner is the same distance away: `gram @ weights = length / 2`
+    edges = points[index[:, 1:]] - points[index[:, :1]]
+    gram = edges @ edges.transpose(0, 2, 1)
+    # the diagonal of `gram` is each edge's squared length
+    diagonal = np.arange(dimension)
+    length = gram[:, diagonal, diagonal]
+    # repeated corners have zero-length edges: a 1 on the diagonal
+    # gives them zero weight, and a tiny relative bump keeps flat faces solvable
+    gram[:, diagonal, diagonal] = length * (1 + tol.zero) + (length == 0)
+    weights = np.linalg.solve(gram, 0.5 * length[..., None])[..., 0]
+    offset = (weights[:, None, :] @ edges)[:, 0]
+
+    # only a center inside its own face can be the smallest ball for that face
+    # every such ball is no bigger than the answer, and the true support face
+    # is one of them, so the biggest one is the smallest enclosing ball
+    inside = (weights.min(axis=1) > -tol.zero) & (weights.sum(axis=1) < 1 + tol.zero)
+    best = ((offset**2).sum(axis=1) * inside).argmax()
+
+    # return to global scale, using the real farthest point for the radius
+    center_v = points[index[best, 0]] + offset[best]
+    radius_v = np.sqrt(((points - center_v) ** 2).sum(axis=1).max()) * points_scale
+    center_v = (center_v * points_scale) + points_origin
 
     if radius_v > fit_R:
         return fit_C, fit_R
