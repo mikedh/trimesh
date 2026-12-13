@@ -169,6 +169,18 @@ def test_component_path():
     ]
     assert g.np.array_equal(*(r[g.np.lexsort(r.T)] for r in rows))
 
+    # components are a tree: a cycle on itself or back to the root
+    # never reaches a mesh so the file must be rejected
+    for cycle in ('objectid="4"', 'p:path="/3D/3dmodel.model" objectid="3"'):
+        cyclic = sub.replace("</components>", f"<component {cycle}/></components>")
+        archive = g.trimesh.util.compress({"3D/3dmodel.model": root, name: cyclic})
+        try:
+            g.trimesh.load_scene(g.trimesh.util.wrap_as_stream(archive), file_type="3mf")
+        except ValueError as E:
+            assert "cycle" in str(E)
+            continue
+        raise AssertionError(f"cyclic component {cycle} loaded")
+
 
 def test_metadata():
     from lxml import etree
