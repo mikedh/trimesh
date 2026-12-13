@@ -85,6 +85,27 @@ def test_roundtrip():
             assert s_partnumbers == r_partnumbers, (s_partnumbers, r_partnumbers)
 
 
+def test_body_name_collision():
+    scene = g.trimesh.Scene()
+    for i in range(2):
+        parent = f"Bracket({i + 1})"
+        scene.graph.update(frame_to=parent, translation=[10 * i, 0, 0])
+        scene.add_geometry(
+            g.trimesh.creation.box(extents=[i + 1] * 3),
+            geom_name=f"Body{i + 1}",
+            node_name=f"part{i + 1}",
+            parent_node_name=parent,
+        )
+
+    loaded = g.trimesh.load_scene(
+        g.io.BytesIO(scene.export(file_type="3mf")), file_type="3mf"
+    )
+    parts = sorted(loaded.dump(), key=lambda mesh: mesh.centroid[0])
+    assert g.np.allclose([m.centroid for m in parts], [[0, 0, 0], [10, 0, 0]])
+    assert g.np.allclose([m.volume for m in parts], [1, 8])
+    assert len(loaded.geometry) == 2
+
+
 def test_root_model_path():
     # the root model part is named by `_rels/.rels` and part names
     # are case-insensitive so a renamed mixed-case root must load
