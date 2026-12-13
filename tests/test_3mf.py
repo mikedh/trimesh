@@ -1,3 +1,5 @@
+import zipfile
+
 try:
     from . import generic as g
 except BaseException:
@@ -81,6 +83,170 @@ def test_roundtrip():
             s_partnumbers = {e[1] for e in s.graph.to_edgelist()}
             r_partnumbers = {e[1] for e in r.graph.to_edgelist()}
             assert s_partnumbers == r_partnumbers, (s_partnumbers, r_partnumbers)
+
+
+def test_root_model_path():
+    # the root model part is named by `_rels/.rels` and part names
+    # are case-insensitive so a renamed mixed-case root must load
+    m = g.trimesh.creation.box()
+    archive = {
+        k: v.read()
+        for k, v in g.trimesh.util.decompress(
+            g.trimesh.util.wrap_as_stream(m.export(file_type="3mf")), file_type="zip"
+        ).items()
+    }
+    archive["3D/Part.MODEL"] = archive.pop("3D/3dmodel.model")
+    archive["_rels/.rels"] = archive["_rels/.rels"].replace(
+        b"/3D/3dmodel.model", b"/3d/part.model"
+    )
+    s = g.trimesh.load_scene(
+        g.trimesh.util.wrap_as_stream(g.trimesh.util.compress(archive)),
+        file_type="3mf",
+    )
+    assert g.np.array_equal(s.triangles, m.triangles)
+
+    lower = {k.lower(): g.io.BytesIO(v) for k, v in archive.items()}
+    assert g.trimesh.exchange.threemf.root_model_path(lower) == "3d/part.model"
+    # without relationships fall back to the spec default name
+    lower.pop("_rels/.rels")
+    assert g.trimesh.exchange.threemf.root_model_path(lower) == "3d/3dmodel.model"
+
+
+def test_component_path():
+    # a component with a `path` references the object with the
+    # matching `objectid` in that model file, not every mesh in it
+    a = g.trimesh.creation.box()
+    b = g.trimesh.creation.icosphere()
+    c = g.trimesh.creation.cylinder(radius=1.0, height=1.0)
+
+    def obj(index, m):
+        v = "".join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in m.vertices)
+        t = "".join(f'<triangle v1="{i}" v2="{j}" v3="{k}"/>' for i, j, k in m.faces)
+        return f"""<object id="{index}"><mesh>
+            <vertices>{v}</vertices><triangles>{t}</triangles></mesh></object>"""
+
+    def model(resources, build=""):
+        return f"""<model
+            xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+            xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06">
+            <resources>{resources}</resources><build>{build}</build></model>"""
+
+    # slicers like Bambu and Orca name parts with spaces and mixed case
+    name = "3D/Objects/Sub Part_1.model"
+    path = f'p:path="/{name}"'
+    # `id="1"` in the root file is a different object than in `sub.model`
+    root = model(
+        obj(1, c)
+        + f"""<object id="3"><components>
+            <component {path} objectid="1"/>
+            <component {path} objectid="2"/>
+            <component {path} objectid="1" transform="1 0 0 0 1 0 0 0 1 5 0 0"/>
+            <component {path} objectid="4"/>
+            </components></object>""",
+        '<item objectid="3"/><item objectid="1"/>',
+    )
+    # components in `sub.model` reference objects in `sub.model`
+    sub = model(
+        obj(1, a)
+        + obj(2, b)
+        + """<object id="4"><components>
+            <component objectid="2" transform="1 0 0 0 1 0 0 0 1 10 0 0"/>
+            </components></object>"""
+    )
+    archive = g.trimesh.util.compress({"3D/3dmodel.model": root, name: sub})
+    s = g.trimesh.load_scene(g.trimesh.util.wrap_as_stream(archive), file_type="3mf")
+
+    # every geometry is exactly one source mesh, loaded once
+    assert sorted(len(m.faces) for m in s.geometry.values()) == sorted(
+        len(m.faces) for m in (a, b, c)
+    )
+    # the scene has exactly the triangles of every instance
+    expected = [a, b, c, a.copy().apply_translation([5, 0, 0])]
+    expected.append(b.copy().apply_translation([10, 0, 0]))
+    rows = [
+        t.reshape((-1, 9)).round(6)
+        for t in (s.triangles, g.np.vstack([m.triangles for m in expected]))
+    ]
+    assert g.np.array_equal(*(r[g.np.lexsort(r.T)] for r in rows))
+
+
+def test_metadata():
+    from lxml import etree
+
+    # existing test models carry standard 3MF metadata
+    feat = g.get_mesh("featuretype.3MF")
+    assert feat.metadata["Title"] == "featuretype"
+    assert feat.metadata["Designer"] == "mikedh"
+
+    xpm = g.get_mesh("P_XPM_0331_01.3mf")
+    assert xpm.metadata["Description"] == "3MF Test Case - Do not modify"
+    assert "3MF Consortium" in xpm.metadata["Copyright"]
+
+    # valid core 3MF keys round-trip; unknown keys and invalid types are skipped
+    valid = {
+        "Title": "Bracket & Mount <v2>",
+        "Designer": "Jane Doe",
+        "Description": "Test part",
+        "LicenseTerms": "MIT",
+        "CreationDate": "2026-10-22",
+        "ModificationDate": "2026-11-24",
+        "Application": "trimesh",
+    }
+    scene = g.trimesh.Scene(g.trimesh.creation.box())
+    scene.metadata.update(valid)
+    scene.metadata.update(
+        {"CustomKey": "ignored", "Rating": None, "Copyright": 123, "file_name": "a.3mf"}
+    )
+    blob = scene.export(file_type="3mf")
+
+    with zipfile.ZipFile(g.io.BytesIO(blob)) as z:
+        root = etree.fromstring(z.read("3D/3dmodel.model"))
+    tags = [etree.QName(c).localname for c in root]
+    meta_els = [c for c in root if etree.QName(c).localname == "metadata"]
+    assert {el.attrib["name"]: el.text for el in meta_els} == valid
+    assert max(i for i, t in enumerate(tags) if t == "metadata") < tags.index("resources")
+
+    reloaded = g.trimesh.load(
+        file_obj=g.trimesh.util.wrap_as_stream(blob), file_type="3mf"
+    )
+    assert all(reloaded.metadata[k] == v for k, v in valid.items())
+    assert all(
+        k not in reloaded.metadata
+        for k in ("CustomKey", "Rating", "Copyright", "file_name")
+    )
+    assert reloaded.metadata["units"] == "millimeter"
+
+    # single Trimesh export preserves its metadata
+    mesh = g.trimesh.creation.box()
+    mesh.metadata.update({"Designer": "Jane Doe", "LicenseTerms": "CC-BY-4.0"})
+    reloaded_mesh = g.trimesh.load(
+        file_obj=g.trimesh.util.wrap_as_stream(mesh.export(file_type="3mf")),
+        file_type="3mf",
+    )
+    assert reloaded_mesh.metadata["Designer"] == "Jane Doe"
+    assert reloaded_mesh.metadata["LicenseTerms"] == "CC-BY-4.0"
+
+    # object-level metadatagroup entries and non-standard names must not pollute metadata
+    xml = b"""<?xml version="1.0" encoding="utf-8"?>
+<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <metadata name="Title">outer</metadata>
+  <metadata name="file_name">spoofed.3mf</metadata>
+  <resources><object id="1" type="model">
+    <metadatagroup><metadata name="Title">inner</metadata>
+    <metadata name="Designer">inner</metadata></metadatagroup>
+    <mesh><vertices>
+      <vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/>
+    </vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh>
+  </object></resources><build><item objectid="1"/></build>
+</model>"""
+    buf = g.io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("3D/3dmodel.model", xml)
+    buf.seek(0)
+    loaded = g.trimesh.load(file_obj=buf, file_type="3mf")
+    assert loaded.metadata["Title"] == "outer"
+    assert "file_name" not in loaded.metadata
+    assert "Designer" not in loaded.metadata
 
 
 if __name__ == "__main__":
