@@ -1511,8 +1511,12 @@ def concatenate(a, b=None) -> "trimesh.parent.Geometry":
             dump.append(i)
 
     if len(dump) == 1:
-        # if there is only one geometry just return the first
-        return dump[0].copy()
+        # if there is only one geometry just return a copy
+        copied = dump[0].copy()
+        # keep vertex normals like the multi-mesh path below
+        if "vertex_normals" in getattr(dump[0], "_cache", ()):
+            copied.vertex_normals = dump[0].vertex_normals
+        return copied
     elif len(dump) == 0:
         # if there are no meshes return an empty mesh
         from .base import Trimesh

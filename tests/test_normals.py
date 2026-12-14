@@ -231,6 +231,32 @@ def test_weighted_vertex_normals_ab():
     g.log.info("weighted_vertex_normals old, new: %s seconds", g.np.diff(tic))
 
 
+def test_load_mesh_vertex_normals():
+    # vertex normals from a file should survive `load_mesh` and
+    # `Scene.to_mesh` which copy through `Scene.dump` and `concatenate`
+    mesh = g.trimesh.creation.icosphere()
+    # normals that differ from the ones computed from the faces
+    normals = g.trimesh.util.unitize(mesh.vertices + [0.0, 0.0, 1.0])
+    mesh.vertex_normals = normals
+
+    for file_type in ["ply", "obj", "glb"]:
+        loaded = g.trimesh.load_mesh(
+            g.trimesh.util.wrap_as_stream(mesh.export(file_type=file_type)),
+            file_type=file_type,
+            process=False,
+        )
+        assert loaded.vertices.shape == mesh.vertices.shape
+        assert g.np.allclose(loaded.vertex_normals, normals, atol=1e-6)
+
+    # an instance with a rotation should have its normals rotated
+    matrix = g.trimesh.transformations.rotation_matrix(1.0, [1, 1, 0])
+    scene = g.trimesh.Scene()
+    scene.add_geometry(mesh)
+    scene.add_geometry(mesh, transform=matrix)
+    truth = g.np.vstack((normals, g.np.dot(normals, matrix[:3, :3].T)))
+    assert g.np.allclose(scene.to_mesh().vertex_normals, truth)
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     g.unittest.main()
