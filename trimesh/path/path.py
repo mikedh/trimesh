@@ -561,8 +561,63 @@ class Path(parent.Geometry):
 
         orig_vertices = self.vertices
         unique, inverse = grouping.unique_rows(orig_vertices, digits=digits)
-        merged_vertices = orig_vertices[unique]
-        extra = []
+        keep = list(unique)
+
+        # Protect distinct Arc control points from collapsing together under
+        # coarse scale-dependent merging while keeping shared endpoints on
+        # other entities attached to the same vertex.
+        split_buckets: dict[int, list[tuple[int, int]]] = {}
+        for entity in self.entities:
+            if type(entity).__name__ != "Arc":
+                continue
+            pts = entity.points
+            if len(pts) != 3 or len(np.unique(pts)) != 3:
+                continue
+            mapped = inverse[pts]
+            if len(np.unique(mapped)) == 3:
+                continue
+            orig_pts = orig_vertices[pts]
+            if (
+                np.linalg.norm(orig_pts[[2, 0, 1]] - orig_pts[[1, 2, 0]], axis=1).min()
+                <= tol.zero
+            ):
+                continue
+            for pos, bucket in enumerate(mapped):
+                if (mapped == bucket).sum() <= 1:
+                    continue
+                bucket = int(bucket)
+                reps = split_buckets.setdefault(bucket, [(bucket, int(unique[bucket]))])
+                orig_idx = int(pts[pos])
+                pt = orig_vertices[orig_idx]
+                if not any(
+                    np.linalg.norm(pt - orig_vertices[rep_orig]) <= tol.zero
+                    for _, rep_orig in reps
+                ):
+                    new_idx = len(keep)
+                    keep.append(orig_idx)
+                    reps.append((new_idx, orig_idx))
+
+        if split_buckets:
+            inverse = inverse.copy()
+            for bucket, reps in split_buckets.items():
+                members = np.flatnonzero(inverse == bucket)
+                rep_coords = orig_vertices[[rep_orig for _, rep_orig in reps]]
+                dists = np.linalg.norm(
+                    orig_vertices[members][:, None, :] - rep_coords[None, :, :],
+                    axis=2,
+                )
+                nearest = np.argmin(dists, axis=1)
+                rep_indices = np.array(
+                    [rep_idx for rep_idx, _ in reps], dtype=inverse.dtype
+                )
+                inverse[members] = rep_indices[nearest]
+
+        keep_arr = np.asarray(keep, dtype=np.int64)
+        self.vertices = orig_vertices[keep_arr]
+        self.vertex_attributes = {
+            key: np.array(value)[keep_arr]
+            for key, value in self.vertex_attributes.items()
+        }
 
         entities_ok = np.ones(len(self.entities), dtype=bool)
 
@@ -577,8 +632,7 @@ class Path(parent.Geometry):
                 continue
             # if we merged duplicate vertices, the entity may
             # have multiple references to the same vertex
-            mapped = inverse[entity.points]
-            points = grouping.merge_runs(mapped)
+            points = grouping.merge_runs(inverse[entity.points])
             # if there are three points and two are identical fix it
             if kind == "Line":
                 if len(points) == 3 and points[0] == points[-1]:
@@ -587,40 +641,11 @@ class Path(parent.Geometry):
                     # lines need two or more vertices
                     entities_ok[index] = False
             elif kind == "Arc" and len(np.unique(points)) != 3:
-                orig_pts = orig_vertices[entity.points]
-                if (
-                    len(entity.points) == 3
-                    and len(np.unique(entity.points)) == 3
-                    and np.linalg.norm(
-                        orig_pts[[2, 0, 1]] - orig_pts[[1, 2, 0]], axis=1
-                    ).min()
-                    > tol.zero
-                ):
-                    points = mapped.copy()
-                    seen = set()
-                    for pos, idx in enumerate(mapped):
-                        if (mapped == idx).sum() > 1:
-                            if (
-                                idx not in seen
-                                and np.linalg.norm(orig_pts[pos] - merged_vertices[idx])
-                                <= tol.zero
-                            ):
-                                seen.add(idx)
-                            else:
-                                points[pos] = len(merged_vertices) + len(extra)
-                                extra.append(entity.points[pos])
-                else:
-                    # three point arcs need three distinct points
-                    entities_ok[index] = False
+                # three point arcs need three distinct points
+                entities_ok[index] = False
 
             # store points in entity
             entity.points = points
-
-        keep = np.concatenate((unique, extra)).astype(np.int64) if extra else unique
-        self.vertices = orig_vertices[keep]
-        self.vertex_attributes = {
-            key: np.array(value)[keep] for key, value in self.vertex_attributes.items()
-        }
 
         # remove degenerate entities
         self.entities = self.entities[entities_ok]

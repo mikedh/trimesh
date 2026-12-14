@@ -246,6 +246,32 @@ def test_arc_center_coincident_points():
     assert g.np.all(g.np.isfinite(discrete))
 
 
+@g.pytest.mark.parametrize("duplicate_vertex", [False, True])
+@g.pytest.mark.parametrize("far_x", [500.0, 1000.0, 5000.0])
+def test_near_full_arc_preserves_line_connection(duplicate_vertex, far_x):
+    """Protecting arc endpoints must preserve an attached line's endpoint."""
+    points = g.trimesh.path.arc.to_threepoint([0, 0], 10, [0, g.np.radians(359.9)])
+    vertices = g.np.vstack(
+        [points, points[-1] + [0, -1], [far_x, 0], [far_x + 1, 0], points[-1]]
+    )
+    path = g.trimesh.path.Path2D(
+        vertices=vertices,
+        entities=[
+            g.trimesh.path.entities.Arc([0, 1, 2]),
+            g.trimesh.path.entities.Line([6 if duplicate_vertex else 2, 3]),
+            g.trimesh.path.entities.Line([4, 5]),
+        ],
+        process=False,
+    )
+    path.merge_vertices()
+    arc, attached, _ = path.entities
+    assert len(g.np.unique(arc.points)) == 3
+    assert arc.points[-1] == attached.points[0]
+    assert g.np.allclose(
+        path.vertices[attached.points[0]], points[-1], atol=1e-12, rtol=0
+    )
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
 
