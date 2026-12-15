@@ -154,7 +154,7 @@ def test_meshopt():
     # meshopt is lossless: a compressed export is smaller, passes the
     # validator, requires the extension, and loads as exactly what a plain
     # export loads as, with each triangle free to start at any of its vertices
-    if not g.trimesh.util.has_module("trimkit"):
+    if not g.has_trimkit:
         return
     for name in ["fuze.obj", "cycloidal.3DXML", "CesiumMilkTruck.glb"]:
         scene = g.trimesh.Scene(g.get_mesh(name))

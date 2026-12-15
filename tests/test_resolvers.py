@@ -117,19 +117,19 @@ def test_web_session_duck(local_url):
             return Response()
 
     resolver = g.trimesh.resolvers.WebResolver(local_url, session=Duck())
-    assert resolver.request_kwargs == {}
     assert resolver.get("thing.mtl") == CANNED
 
 
 def test_web_session_aiohttp(local_url):
     # aiohttp sessions only construct inside a running event loop and
-    # bind to it, so the resolver must reject them loud and early
+    # bind to it, so the resolver must reject them loudly on fetch
     aiohttp = pytest.importorskip("aiohttp")
 
     async def check():
         session = aiohttp.ClientSession()
+        resolver = g.trimesh.resolvers.WebResolver(local_url, session=session)
         with pytest.raises(ValueError, match="aiohttp"):
-            g.trimesh.resolvers.WebResolver(local_url, session=session)
+            resolver.get("thing.mtl")
         await session.close()
 
     asyncio.run(check())

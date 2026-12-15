@@ -399,9 +399,9 @@ def issue_1919_engines_agree_simple_mesh(engine):
     origins = (random.random((200, 3)) - 0.5) * 5
     directions = trimesh.unitize(random.random((200, 3)) - 0.5)
 
-    native_hits = trimesh.ray.ray_triangle.RayMeshIntersector(mesh).intersects_any(
-        origins, directions
-    )
+    native_hits = trimesh.ray.parent.RayMesh(
+        mesh, engine=trimesh.ray.ray_triangle.RayScene
+    ).intersects_any(origins, directions)
     hits = engine(mesh).intersects_any(origins, directions)
     assert np.array_equal(hits, native_hits)
 

@@ -6,82 +6,222 @@ import itertools
 
 import numpy as np
 
-from .. import caching, grouping
+from .. import util
 from ..constants import tol
-from ..typed import ArrayLike, NDArray
-from .parent import RayParent
+from ..typed import ArrayLike, Integer, NDArray, Sequence
+from .parent import RayMesh
 
 
-class RayMeshIntersector(RayParent):
+class RayScene:
     """
-    An object to query a mesh for ray intersections.
-    Precomputes a bounding volume hierarchy of the mesh's triangles.
+    Meshes cast against with numpy, answering the queries of
+    `trimkit.RayScene` where that isn't installed: every query
+    names its instances, which mesh is placed where, and by
+    default places each mesh once where it is.
     """
 
-    def __init__(self, mesh):
-        self.mesh = mesh
-        self._cache = caching.Cache(self.mesh.__hash__)
-
-    @caching.cache_decorator
-    def hierarchy(self):
+    def __init__(self, meshes: Sequence):
         """
-        The mesh's triangles in a bounding volume hierarchy.
+        Build a bounding volume hierarchy of every mesh once.
+
+        Parameters
+        ----------
+        meshes : sequence of ((n, 3) float, (m, 3) int)
+          The `(vertices, faces)` of each mesh.
+        """
+        self.meshes = [
+            (np.asarray(v, dtype=np.float64), np.asarray(f, dtype=np.int64))
+            for v, f in meshes
+        ]
+        self.triangles = [v[f].reshape((-1, 3, 3)) for v, f in self.meshes]
+        self.hierarchies = [bounding_volume_hierarchy(t) for t in self.triangles]
+
+    def __reduce__(self) -> tuple:
+        # rebuilt from the meshes it was constructed with
+        return (type(self), (self.meshes,))
+
+    def __len__(self) -> int:
+        return len(self.meshes)
+
+    def boxes(
+        self,
+        instance_matrices: ArrayLike | None = None,
+        instance_index: ArrayLike | None = None,
+    ):
+        """
+        The world axis aligned box of each instance.
+
+        Parameters
+        ----------
+        instance_matrices : None or (k, 4, 4) float
+          Each instance's transform, or the identity.
+        instance_index : None or (k,) int
+          Which mesh each instance places, or each mesh once.
 
         Returns
         ---------
-        hierarchy
-          From `bounding_volume_hierarchy(mesh.triangles)`.
+        boxes : trimkit.Boxes or rtree.index.Index
+          One box per instance from `util.bounds_tree`, a mesh
+          without faces being a point at its translation.
         """
-        return bounding_volume_hierarchy(self.mesh.triangles)
+        matrices, index = default_instances(
+            len(self.meshes), instance_matrices, instance_index
+        )
+        bounds = np.array(
+            [
+                (t.min(axis=(0, 1), initial=np.inf), t.max(axis=(0, 1), initial=-np.inf))
+                for t in self.triangles
+            ]
+        ).reshape((-1, 2, 3))
+        bounds[~np.isfinite(bounds)] = 0.0
+        # every corner of each instance's box moved where it is
+        select = np.array(list(itertools.product([0, 1], repeat=3)), dtype=bool)
+        corners = np.where(select, bounds[index, 1, None], bounds[index, 0, None])
+        moved = (
+            corners @ matrices[:, :3, :3].transpose(0, 2, 1) + matrices[:, None, :3, 3]
+        )
+        return util.bounds_tree(np.stack((moved.min(axis=1), moved.max(axis=1)), axis=1))
 
-    def intersects_id(
+    def intersect(
         self,
-        ray_origins,
-        ray_directions,
-        return_locations=False,
-        multiple_hits=True,
-        **kwargs,
-    ):
+        origins: ArrayLike,
+        directions: ArrayLike,
+        instance_matrices: ArrayLike | None = None,
+        instance_index: ArrayLike | None = None,
+        *,
+        maximum_hits: Integer | None = None,
+    ) -> tuple[
+        NDArray[np.int64], NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]
+    ]:
         """
-        Find the intersections between the current mesh and an
-        array of rays.
+        Where each ray crosses the surface, nearest first, from either side.
 
         Parameters
-        ------------
-        ray_origins :  (m, 3) float
-          Ray origin points
-        ray_directions : (m, 3) float
-          Ray direction vectors
-        multiple_hits :  bool
-          Consider multiple hits of each ray or not
-        return_locations : bool
-          Return hit locations or not
+        ----------
+        origins : (r, 3) or (3,) float
+          Where each ray starts, or where every ray starts.
+        directions : (r, 3) or (3,) float
+          Each ray's direction, of any length.
+        instance_matrices : None or (k, 4, 4) float
+          Each instance's transform, or the identity.
+        instance_index : None or (k,) int
+          Which mesh each instance places, or each mesh once.
+        maximum_hits : None or int
+          The most hits to report per ray, or every hit.
 
         Returns
-        -----------
-        index_triangle : (h,) int
-          Index of triangles hit
-        index_ray : (h,) int
-          Index of ray that hit triangle
-        locations : (h, 3) float
-          [optional] Position of intersection in space
+        ---------
+        rays : (h,) int
+          Ray of each hit, sorted by ray and then distance, where
+          a crossing at a shared edge or vertex is one hit.
+        instances : (h,) int
+          Instance of each hit.
+        faces : (h,) int
+          Face of each hit in its instance's mesh.
+        distances : (h,) float
+          Distance from the ray's origin to each hit.
         """
-        (index_tri, index_ray, locations) = ray_triangle_id(
-            triangles=self.mesh.triangles,
-            ray_origins=ray_origins,
-            ray_directions=ray_directions,
-            multiple_hits=multiple_hits,
-            hierarchy=self.hierarchy,
+        origins, directions = np.broadcast_arrays(
+            np.asarray(origins, dtype=np.float64).reshape((-1, 3)),
+            np.asarray(directions, dtype=np.float64).reshape((-1, 3)),
         )
-        if return_locations:
-            if len(index_tri) == 0:
-                return index_tri, index_ray, locations
-            # a hit on a shared edge or vertex is reported once, in ray order
-            unique = np.sort(
-                grouping.unique_rows(np.column_stack((locations, index_ray)))[0]
+        unit = util.unitize(directions)
+        matrices, index = default_instances(
+            len(self.meshes), instance_matrices, instance_index
+        )
+        # moved into an instance's frame by the inverse of its transform
+        # the parameter along the moved unit direction is world distance
+        hits = [
+            hierarchy_hits(
+                self.triangles[mesh],
+                self.hierarchies[mesh],
+                origins @ inverse[:3, :3].T + inverse[:3, 3],
+                unit @ inverse[:3, :3].T,
             )
-            return index_tri[unique], index_ray[unique], locations[unique]
-        return index_tri, index_ray
+            for inverse, mesh in zip(np.linalg.inv(matrices), index)
+        ]
+        instances = np.repeat(np.arange(len(hits)), [len(hit[0]) for hit in hits])
+        empty = (np.zeros(0, dtype=np.int64),) * 2 + (np.zeros(0),)
+        faces, rays, distances = (np.concatenate(c) for c in zip(*hits, empty))
+
+        order = np.lexsort((distances, rays))
+        rays, distances = rays[order], distances[order]
+        # a crossing found on every face around a shared edge or vertex is one hit
+        keep = np.ones(len(rays), dtype=bool)
+        keep[1:] = (rays[1:] != rays[:-1]) | (np.diff(distances) > tol.merge)
+        if maximum_hits is not None:
+            # the rank of each kept hit along its ray
+            kept = rays[keep]
+            keep[keep] = np.arange(len(kept)) - np.searchsorted(kept, kept) < maximum_hits
+        order = order[keep]
+        return rays[keep], instances[order], faces[order], distances[keep]
+
+    def intersect_any(
+        self,
+        origins: ArrayLike,
+        directions: ArrayLike,
+        instance_matrices: ArrayLike | None = None,
+        instance_index: ArrayLike | None = None,
+    ) -> NDArray[np.bool_]:
+        """
+        Whether each ray hits anything.
+
+        Parameters
+        ----------
+        origins : (r, 3) or (3,) float
+          Where each ray starts, or where every ray starts.
+        directions : (r, 3) or (3,) float
+          Each ray's direction, of any length.
+        instance_matrices : None or (k, 4, 4) float
+          Each instance's transform, or the identity.
+        instance_index : None or (k,) int
+          Which mesh each instance places, or each mesh once.
+
+        Returns
+        ---------
+        hits : (r,) bool
+          True for every ray that hits a triangle.
+        """
+        count = max(np.size(origins), np.size(directions)) // 3
+        # this class's own query as a subclass may take no instances
+        rays = RayScene.intersect(
+            self, origins, directions, instance_matrices, instance_index, maximum_hits=1
+        )[0]
+        return np.bincount(rays, minlength=count) > 0
+
+
+# the ray queries of one mesh: numpy's `RayScene` where trimkit isn't installed
+RayMeshIntersector = RayMesh
+
+
+def default_instances(
+    count: Integer, instance_matrices: ArrayLike | None, instance_index: ArrayLike | None
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """
+    The instances a `RayScene` query names, or each mesh once where it is.
+
+    Parameters
+    ----------
+    count
+      How many meshes the scene holds.
+    instance_matrices : None or (k, 4, 4) float
+      Each instance's transform from its mesh into the scene.
+    instance_index : None or (k,) int
+      Which mesh each instance places.
+
+    Returns
+    ---------
+    instance_matrices : (k, 4, 4) float
+      Each instance's transform.
+    instance_index : (k,) int
+      Which mesh each instance places.
+    """
+    if instance_index is None:
+        instance_index = np.arange(count)
+    instance_index = np.asarray(instance_index, dtype=np.int64).reshape(-1)
+    if instance_matrices is None:
+        instance_matrices = np.tile(np.eye(4), (len(instance_index), 1, 1))
+    return np.asarray(instance_matrices, dtype=np.float64), instance_index
 
 
 def ray_triangle_id(
@@ -91,8 +231,6 @@ def ray_triangle_id(
     triangles_normal=None,
     tree=None,
     multiple_hits=True,
-    hierarchy=None,
-    batch_size=2**12,
 ):
     """
     Find the intersections between a group of triangles and rays
@@ -108,13 +246,9 @@ def ray_triangle_id(
     triangles_normal : None
       Unused, as hits come from the vertices alone
     tree : None
-      Unused, as `hierarchy` finds the candidates
+      Unused, as a bounding volume hierarchy finds the candidates
     multiple_hits : bool
       Consider multiple hits of each ray or not
-    hierarchy : None or tuple
-      From `bounding_volume_hierarchy(triangles)`, or built here
-    batch_size : int
-      The most rays traced at once, which bounds memory
 
     Returns
     -----------
@@ -128,14 +262,55 @@ def ray_triangle_id(
     triangles = np.asanyarray(triangles, dtype=np.float64).reshape((-1, 3, 3))
     origins = np.asanyarray(ray_origins, dtype=np.float64).reshape((-1, 3))
     directions = np.asanyarray(ray_directions, dtype=np.float64).reshape((-1, 3))
-    if hierarchy is None:
-        hierarchy = bounding_volume_hierarchy(triangles)
-    order, levels = hierarchy
+    index_tri, index_ray, distance = hierarchy_hits(
+        triangles, bounding_volume_hierarchy(triangles), origins, directions
+    )
+    # sorted by ray then distance, keeping only the nearest if asked
+    sorting = np.lexsort((distance, index_ray))
+    if not multiple_hits:
+        sorting = sorting[np.unique(index_ray[sorting], return_index=True)[1]]
+    index_tri, index_ray = index_tri[sorting], index_ray[sorting]
+    locations = origins[index_ray] + directions[index_ray] * distance[sorting, None]
+    return index_tri, index_ray, locations
 
+
+def hierarchy_hits(
+    triangles: NDArray[np.float64],
+    hierarchy: tuple,
+    origins: NDArray[np.float64],
+    directions: NDArray[np.float64],
+    batch_size: Integer = 2**12,
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:
+    """
+    Every hit of every ray on the triangles, in no order.
+
+    Parameters
+    -------------
+    triangles : (n, 3, 3) float
+      Triangles in space
+    hierarchy
+      From `bounding_volume_hierarchy(triangles)`
+    origins : (m, 3) float
+      Ray origin points
+    directions : (m, 3) float
+      Ray direction vectors
+    batch_size
+      The most rays traced at once, which bounds memory
+
+    Returns
+    -----------
+    index_triangle : (h,) int
+      Index of triangles hit
+    index_ray : (h,) int
+      Index of ray that hit triangle
+    distance : (h,) float
+      Of each hit along its ray, in lengths of its direction
+    """
+    order, levels = hierarchy
     # coordinates first so every gather by ray is contiguous
     rays = np.stack((origins.T, directions.T))
     every = np.arange(len(origins), dtype=np.int64)
-    found = []
+    found = [(np.zeros(0, dtype=np.int64),) * 2 + (np.zeros(0),)]
     with np.errstate(divide="ignore", invalid="ignore"):
         for ray in np.split(every, every[batch_size::batch_size]):
             # every ray of the batch down one depth at a time, from below
@@ -168,15 +343,7 @@ def ray_triangle_id(
             # forward of the origin by the same projection as before
             hit &= distance * (direction * direction).sum(axis=0) > -1e-6
             found.append((triangle[hit], ray[hit], distance[hit]))
-    index_tri, index_ray, distance = (np.concatenate(column) for column in zip(*found))
-
-    # sorted by ray then distance, keeping only the nearest if asked
-    sorting = np.lexsort((distance, index_ray))
-    if not multiple_hits:
-        sorting = sorting[np.unique(index_ray[sorting], return_index=True)[1]]
-    index_tri, index_ray = index_tri[sorting], index_ray[sorting]
-    locations = origins[index_ray] + directions[index_ray] * distance[sorting, None]
-    return index_tri, index_ray, locations
+    return tuple(np.concatenate(column) for column in zip(*found))
 
 
 def bounding_volume_hierarchy(

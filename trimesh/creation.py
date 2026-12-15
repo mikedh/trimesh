@@ -33,6 +33,7 @@ _data = get_json("creation.json")
 # check available triangulation engines without importing them
 _engines = [
     ("trimkit", util.has_module("trimkit")),
+    ("cdt", util.has_module("trimkit")),
     ("earcut", util.has_module("mapbox_earcut")),
     ("manifold", util.has_module("manifold3d")),
     ("triangle", util.has_module("triangle")),
@@ -598,7 +599,8 @@ def triangulate_polygon(
         Passed to triangle.triangulate i.e: 'p', 'pq30', 'pY'="don't insert vert"
     engine
       None picks the first installed of 'trimkit', 'earcut',
-      'manifold' and 'triangle', or pass one of them by name
+      'manifold' and 'triangle', or pass one of them by name:
+      'cdt' is trimkit's constrained Delaunay triangulation
     force_vertices
       Many operations can't handle new vertices being inserted, so this will
       attempt to generate a triangulation without new vertices and raise a
@@ -621,13 +623,16 @@ def triangulate_polygon(
 
     vertices = None
 
-    if engine == "trimkit":
-        from trimkit import triangulate
+    if engine in ("trimkit", "cdt"):
+        from trimkit import TriangulateEngine, triangulate
 
         # rings as shapely gives them, with the closing vertex
         vertices, faces = triangulate(
             np.array(polygon.exterior.coords, dtype=np.float64),
             [np.array(i.coords, dtype=np.float64) for i in polygon.interiors],
+            engine={"trimkit": TriangulateEngine.EARCUT, "cdt": TriangulateEngine.CDT}[
+                engine
+            ],
         )
 
     elif engine == "earcut":

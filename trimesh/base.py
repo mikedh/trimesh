@@ -7,6 +7,7 @@ https://github.com/mikedh/trimesh
 Library for importing, exporting and doing simple operations on triangular meshes.
 """
 
+import warnings
 from copy import deepcopy
 from typing import Any
 
@@ -147,9 +148,9 @@ class Trimesh(Geometry3D):
           If True, meshes with vertex normals will have
           vertices merged ignoring different normals
         use_embree : bool
-          If True use the fastest raytracer installed: `trimkit`,
-          then `embreex`, falling back to a much
-          slower numpy implementation
+          If True use the embreex raytracer where `trimkit` isn't
+          installed: otherwise rays are cast with `trimkit` or a
+          much slower numpy implementation
         initial_cache : dict
           A way to pass things to the cache in case expensive
           things were calculated before creating the mesh object.
@@ -211,13 +212,10 @@ class Trimesh(Geometry3D):
         if vertex_normals is not None:
             self.vertex_normals = vertex_normals
 
-        # trimkit is a much, much faster raytracer and every
-        # intersector shares the `intersects_*` API of `ray.parent`
-        if use_embree and util.has_module("trimkit"):
-            from .scene.queries import MeshRay
-
-            self.ray = MeshRay(self)
-        elif ray.has_embree and use_embree:
+        # embree is a much, much faster raytracer written by Intel
+        # if you have pyembree installed you should use it
+        # although both raytracers were designed to have a common API
+        if ray.has_embree and use_embree and not util.has_module("trimkit"):
             # embreex fallback: delete with its deprecation
             self.ray = ray.ray_pyembree.RayMeshIntersector(self)
         else:
@@ -2747,7 +2745,7 @@ class Trimesh(Geometry3D):
         aggression
           An integer between `0` and `10`, the scale being roughly
           `0` is "slow and good" and `10` being "fast and bad."
-          Only used by `fast_simplification`.
+          Only used by `fast_simplification`: `trimkit` warns.
 
         Returns
         ---------
@@ -2757,6 +2755,8 @@ class Trimesh(Geometry3D):
         if util.has_module("trimkit"):
             from trimkit import simplify
 
+            if aggression is not None:
+                warnings.warn("`trimkit.simplify` ignores `aggression`", stacklevel=2)
             if face_count is None:
                 # `percent` is the fraction of faces to remove
                 face_count = round(len(self.faces) * (1.0 - percent))

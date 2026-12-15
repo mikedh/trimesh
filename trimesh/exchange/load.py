@@ -11,7 +11,7 @@ from ..exceptions import ExceptionWrapper
 from ..parent import Geometry, LoadSource
 from ..points import PointCloud
 from ..scene.scene import Scene, append_scenes
-from ..typed import HttpOpenSession, HttpSessionLike, Loadable
+from ..typed import HttpSessionLike, Loadable
 from ..util import log
 from . import misc
 from .binvox import _binvox_loaders
@@ -161,7 +161,7 @@ def load_scene(
     resolver: resolvers.ResolverLike | None = None,
     allow_remote: bool = False,
     metadata: dict | None = None,
-    session: HttpSessionLike | HttpOpenSession | None = None,
+    session: HttpSessionLike | None = None,
     **kwargs,
 ) -> Scene:
     """
@@ -182,7 +182,7 @@ def load_scene(
       For 'scene': try to coerce everything into a scene
     allow_remote
       If True allow this load call to work on a remote URL.
-    session : HttpSessionLike, HttpOpenSession or None
+    session : HttpSessionLike or None
       HTTP session passed through to a `WebResolver` when loading from
       a URL: `urllib.request.build_opener()`, `httpx.Client` or
       `requests.Session`, or the standard library's if not passed.
@@ -529,7 +529,7 @@ def _parse_file_args(
     file_type: str | None,
     resolver: resolvers.ResolverLike | None = None,
     allow_remote: bool = False,
-    session: HttpSessionLike | HttpOpenSession | None = None,
+    session: HttpSessionLike | None = None,
     **kwargs,
 ) -> LoadSource:
     """

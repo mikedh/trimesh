@@ -30,7 +30,7 @@ class CollisionTest(g.unittest.TestCase):
             g.warnings.simplefilter("always")
             m = g.trimesh.collision.CollisionManager()
         deprecated = [w for w in caught if "Scene.collision" in str(w.message)]
-        assert len(deprecated) == int(g.trimesh.util.has_module("trimkit"))
+        assert len(deprecated) == int(g.has_trimkit)
         assert all(w.category is DeprecationWarning for w in deprecated)
         m.add_object("cube0", cube)
         m.add_object("cube1", cube, tf1)
@@ -255,7 +255,7 @@ def test_scene_collides():
     # unit cubes placed at known offsets against the offsets themselves:
     # which touch, how deep, how far apart, and where, from one cached
     # trimkit scene that moving a node never rebuilds
-    if not g.trimesh.util.has_module("trimkit"):
+    if not g.has_trimkit:
         return
     offsets = {
         "first": [0.0, 0.0, 0.0],
@@ -286,7 +286,7 @@ def test_scene_collides():
     # the scene's trimkit scene, which every trimkit query works on
     collision = scene.collision
     assert isinstance(collision, CollisionScene)
-    nodes = collision.nodes
+    nodes = g.np.array(scene.graph.nodes_geometry)
     lookup = {node: instance for instance, node in enumerate(nodes)}
 
     result = collision.collides()
@@ -331,9 +331,9 @@ def test_scene_collides():
     # it pickles as itself with its scene, and the scene pickles with it built
     restored = g.pickle.loads(g.pickle.dumps(collision))
     assert type(restored) is type(collision)
-    assert restored.nodes[restored.collides().pairs].tolist() == [["first", "second"]]
+    assert nodes[restored.collides().pairs].tolist() == [["first", "second"]]
     reloaded = g.pickle.loads(g.pickle.dumps(scene)).collision
-    assert reloaded.nodes[reloaded.collides().pairs].tolist() == [["first", "second"]]
+    assert nodes[reloaded.collides().pairs].tolist() == [["first", "second"]]
 
     # anything that isn't a mesh is an instance nothing touches
     stale = collision
@@ -347,7 +347,7 @@ def test_scene_collides():
         stale.collides()
     collision = scene.collision
     assert collision is not stale
-    nodes = collision.nodes
+    nodes = g.np.array(scene.graph.nodes_geometry)
     assert nodes[collision.collides().pairs].tolist() == [["first", "second"]]
     result = collision.distances()
     line = (nodes[result.pairs] == "line").any(axis=1)

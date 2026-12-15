@@ -183,7 +183,8 @@ def test_scene_transform():
     assert g.np.allclose(T @ before, matrices)
 
     # a deep random forest with identity and near-identity edges queried
-    # from base frames that are not its root, against `get` per node
+    # from base frames that are not its root, against the product of every
+    # stored edge along each node's path, inverted where walked backward
     random = g.np.random.default_rng(0)
     graph = g.trimesh.scene.transforms.SceneGraph()
     frames = ["world"]
@@ -205,16 +206,24 @@ def test_scene_transform():
         assert not matrices.flags.writeable
         expected = [graph[node] for node in graph.nodes_geometry]
         assert [names[i] for i in index] == [e[1] for e in expected]
-        reference = g.np.array([e[0] for e in expected])
+        reference = []
+        for node in graph.nodes_geometry:
+            product = g.np.eye(4)
+            path = graph.transforms.shortest_path(base, node)
+            for u, v in g.itertools.pairwise(path):
+                if (u, v) in graph.transforms.edge_data:
+                    product = product @ graph.transforms.edge_data[(u, v)]["matrix"]
+                else:
+                    edge = graph.transforms.edge_data[(v, u)]["matrix"]
+                    product = product @ g.np.linalg.inv(edge)
+            reference.append(product)
+        reference = g.np.array(reference)
         scale = g.np.abs(reference).max()
         assert g.np.allclose(matrices, reference, rtol=0.0, atol=1e-12 * scale)
 
 
 def test_simplify():
-    if not (
-        g.trimesh.util.has_module("trimkit")
-        or g.trimesh.util.has_module("fast_simplification")
-    ):
+    if not (g.has_trimkit or g.trimesh.util.has_module("fast_simplification")):
         return
 
     # get a scene graph

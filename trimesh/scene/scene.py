@@ -632,15 +632,9 @@ class Scene(Geometry3D):
         return {mesh.identifier_hash: name for name, mesh in self.geometry.items()}
 
     def __getstate__(self) -> dict:
-        # the trimkit scenes in `_geometry_cache` hold this scene, and
-        # rebuild from its geometry rather than pickle as a cycle
-        state = self.__dict__.copy()
-        state.pop("_geometry_cache", None)
-        return state
-
-    def __setstate__(self, state: dict) -> None:
-        self.__dict__.update(state)
-        self._geometry_cache = caching.Cache(id_function=self.geometry_hash)
+        # the trimkit scenes in `_geometry_cache` hold this scene, so
+        # rebuild them from its geometry rather than pickle a cycle
+        return {**self.__dict__, "_geometry_cache": caching.Cache(self.geometry_hash)}
 
     def geometry_hash(self) -> int:
         """
@@ -669,45 +663,35 @@ class Scene(Geometry3D):
         Returns
         ---------
         collision : trimesh.scene.queries.SceneCollision
-          i.e. `collision.nodes[collision.collides().pairs]`
+          i.e. `collision.collides().pairs` of `graph.nodes_geometry`
         """
-        collision = self._geometry_cache["collision"]
-        if collision is None:
-            try:
-                from .queries import SceneCollision
-            except ImportError as E:
-                raise ImportError(
-                    "`Scene.collision` requires `pip install trimkit` (Python >= 3.12)"
-                ) from E
+        if "collision" not in self._geometry_cache:
+            if not util.has_module("trimkit"):
+                raise ImportError("`Scene.collision` requires `pip install trimkit`")
+            from .queries import SceneCollision
 
-            collision = SceneCollision(self)
-            self._geometry_cache["collision"] = collision
-        return collision
+            self._geometry_cache["collision"] = SceneCollision(self)
+        return self._geometry_cache["collision"]
 
     @property
     def ray(self):
         """
-        Every geometry built once into a `trimkit.RayScene` which
-        casts rays at every node where it currently is. Moving
-        nodes never rebuilds it; changing geometry does.
+        Every geometry built once into a `trimkit.RayScene`, or
+        numpy's where it isn't installed, which casts rays at every
+        node where it currently is. Moving nodes never rebuilds it;
+        changing geometry does.
 
         Returns
         ---------
         ray : trimesh.scene.queries.SceneRay
-          i.e. `ray.nodes[ray.intersect(origins, directions)[1]]`
+          i.e. `ray.intersect(origins, directions)[1]` indexes
+          `graph.nodes_geometry`
         """
-        ray = self._geometry_cache["ray"]
-        if ray is None:
-            try:
-                from .queries import SceneRay
-            except ImportError as E:
-                raise ImportError(
-                    "`Scene.ray` requires `pip install trimkit` (Python >= 3.12)"
-                ) from E
+        if "ray" not in self._geometry_cache:
+            from .queries import SceneRay
 
-            ray = SceneRay(self)
-            self._geometry_cache["ray"] = ray
-        return ray
+            self._geometry_cache["ray"] = SceneRay(self)
+        return self._geometry_cache["ray"]
 
     @caching.cache_decorator
     def identifier_hash(self) -> str:

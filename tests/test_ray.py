@@ -118,7 +118,11 @@ def test_hierarchy_brute_force():
     # each, in batches of any size whose memory is bounded per batch
     import tracemalloc
 
-    from trimesh.ray.ray_triangle import bounding_volume_hierarchy, ray_triangle_id
+    from trimesh.ray.ray_triangle import (
+        bounding_volume_hierarchy,
+        hierarchy_hits,
+        ray_triangle_id,
+    )
 
     random = g.np.random.default_rng(4)
     soup = random.random((300, 3, 3))
@@ -162,12 +166,8 @@ def test_hierarchy_brute_force():
 
         hierarchy = bounding_volume_hierarchy(triangles)
         for batch_size in [2**14, 997]:
-            found, rays, _ = ray_triangle_id(
-                triangles,
-                origins,
-                directions,
-                hierarchy=hierarchy,
-                batch_size=batch_size,
+            found, rays, _ = hierarchy_hits(
+                triangles, hierarchy, origins, directions, batch_size=batch_size
             )
             assert len(found) == len(truth)
             assert set(zip(found.tolist(), rays.tolist())) == truth
@@ -194,11 +194,11 @@ def test_hierarchy_brute_force():
     peaks = []
     for count in [2**10, 2**14]:
         tracemalloc.start()
-        ray_triangle_id(
+        hierarchy_hits(
             sphere.triangles,
+            hierarchy,
             origins[:count],
             directions[:count],
-            hierarchy=hierarchy,
             batch_size=2**10,
         )
         peaks.append(tracemalloc.get_traced_memory()[1])
@@ -208,10 +208,9 @@ def test_hierarchy_brute_force():
 
 def test_scene_intersect():
     # boxes placed at known rotations against their analytic slab
-    # crossings, with the node of every hit, through trimkit's own API
-    if not g.trimesh.util.has_module("trimkit"):
-        return
-    from trimkit import RayScene
+    # crossings, with the node of every hit, through every class with
+    # trimkit's API and the scene's own which names its instances
+    from trimesh.scene.queries import RayScene, scene_meshes
 
     random = g.np.random.default_rng(9)
     extents = g.np.array([1.0, 2.0, 3.0])
@@ -253,32 +252,39 @@ def test_scene_intersect():
     enter = g.np.minimum(low, high).max(axis=1)
     leave = g.np.maximum(low, high).min(axis=1)
 
+    nodes = g.np.array(scene.graph.nodes_geometry)
+    named = scene.graph.instance_matrices(list(scene.geometry))
+    meshes = scene_meshes(scene)
+    casts = [(engine(meshes), named) for engine in g.ray_scenes()]
+    for ray, instance in [*casts, (scene.ray, ())]:
+        rays, instances, faces, distances = ray.intersect(origins, directions, *instance)
+        assert g.np.bincount(rays, minlength=len(origins)).tolist() == [2] * len(origins)
+        # each hit is on the node it was aimed at, on a face of that node's
+        # own mesh, and the two hits of a ray are its slab crossings
+        assert (nodes[instances] == aimed[rays]).all()
+        locations = origins[rays] + unit[rays] * distances[:, None]
+        local = (inverses[rays, :3, :3] @ locations[:, :, None])[:, :, 0] + inverses[
+            rays, :3, 3
+        ]
+        closest = g.trimesh.triangles.closest_point(box.triangles[faces], local)
+        assert g.np.allclose(closest, local, atol=1e-6)
+        sums = g.np.bincount(rays, weights=distances, minlength=len(origins))
+        assert g.np.allclose(sums, enter + leave, atol=1e-6)
+
+        # each ray's first hit is where it enters its own box
+        rays, instances, _, distances = ray.intersect(
+            origins, directions, *instance, maximum_hits=1
+        )
+        assert rays.tolist() == list(range(len(origins)))
+        assert (nodes[instances] == aimed).all()
+        assert g.np.allclose(distances, enter, atol=1e-6)
+        assert ray.intersect_any(origins, directions, *instance).all()
+        assert not ray.intersect_any(origins, -directions, *instance).any()
+        # the world box of every node, the line's a point
+        assert len(ray.boxes(*instance)) == len(nodes)
+
     ray = scene.ray
     assert isinstance(ray, RayScene)
-    rays, instances, faces, distances = ray.intersect(origins, directions)
-    assert g.np.bincount(rays, minlength=len(origins)).tolist() == [2] * len(origins)
-    # each hit is on the node it was aimed at, on a face of that node's
-    # own mesh, and the two hits of a ray are its slab crossings
-    assert (ray.nodes[instances] == aimed[rays]).all()
-    locations = origins[rays] + unit[rays] * distances[:, None]
-    local = (inverses[rays, :3, :3] @ locations[:, :, None])[:, :, 0] + inverses[
-        rays, :3, 3
-    ]
-    closest = g.trimesh.triangles.closest_point(box.triangles[faces], local)
-    assert g.np.allclose(closest, local, atol=1e-6)
-    sums = g.np.bincount(rays, weights=distances, minlength=len(origins))
-    assert g.np.allclose(sums, enter + leave, atol=1e-6)
-
-    # each ray's first hit is where it enters its own box
-    rays, instances, _, distances = ray.intersect(origins, directions, maximum_hits=1)
-    assert rays.tolist() == list(range(len(origins)))
-    assert (ray.nodes[instances] == aimed).all()
-    assert g.np.allclose(distances, enter, atol=1e-6)
-    assert ray.intersect_any(origins, directions).all()
-    assert not ray.intersect_any(origins, -directions).any()
-    # the world box of every node, the line's empty
-    assert len(ray.boxes()) == len(ray.nodes)
-
     # the scene's query takes no instances: other instances, like many
     # poses, are trimkit's own call on the meshes already built
     alone = g.np.eye(4).reshape((1, 4, 4))

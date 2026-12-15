@@ -106,8 +106,9 @@ def test_arc_pieces():
 
 def test_circle_two_arcs():
     # a circle as trimesh has always written it, two half turns to 13
-    # decimals, loads as one closed arc on that circle. A half turn only
-    # fixes its center to about the square root of those decimals.
+    # decimals, whose centers are only equal to about the square root of
+    # those decimals: arcs join only about exactly one center, so it loads
+    # as arcs that each lie on that circle and together make one full turn
     template = (
         "M {x:0.13f},{y:0.13f}a{r:0.13f},{r:0.13f},0,1,0,{d:0.13f},0"
         + "a{r:0.13f},{r:0.13f},0,1,0,-{d:0.13f},0Z"
@@ -117,10 +118,11 @@ def test_circle_two_arcs():
     for x, y, r in random.uniform(0.1, 100.0, (200, 3)):
         path_string = template.format(x=x - r, y=y, r=r, d=r * 2.0)
         path = g.trimesh.load_path(svg_io.svg_to_path(path_string=path_string))
-        arcs = [e for e in path.entities if type(e).__name__ == "Arc"]
-        assert len(arcs) == 1 and arcs[0].closed
-        info = arcs[0].center(path.vertices)
-        assert g.np.allclose([*info.center, info.radius], [x, y, r], atol=r * 1e-5)
+        assert all(type(e).__name__ == "Arc" for e in path.entities)
+        for arc in path.entities:
+            info = arc.center(path.vertices)
+            assert g.np.allclose([*info.center, info.radius], [x, y, r], atol=r * 1e-5)
+        assert g.np.isclose(path.length, 2.0 * g.np.pi * r, rtol=1e-5)
 
 
 def test_elliptical_arc():

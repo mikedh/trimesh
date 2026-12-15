@@ -136,18 +136,34 @@ if all_dependencies and not has_binvox:
     raise ValueError("missing binvox")
 
 
+# whether `trimkit` replaces the legacy bindings in this environment
+has_trimkit = trimesh.util.has_module("trimkit")
+
+
+def ray_scenes():
+    """
+    Every importable class with the API of `trimkit.RayScene`.
+    """
+    scenes = [trimesh.ray.ray_triangle.RayScene]
+    if has_trimkit:
+        from trimkit import RayScene
+
+        scenes.append(RayScene)
+    return scenes
+
+
 def ray_engines():
     """
     Every importable ray intersector and how close its hits
     land: float64 engines to 1e-9, embree's float32 to 1e-4
     both scaled to a unit box and as given.
     """
-    engines = [(trimesh.ray.ray_triangle.RayMeshIntersector, 1e-9)]
-    if trimesh.util.has_module("trimkit"):
-        from trimesh.scene.queries import MeshRay
-
-        engines.append((MeshRay, 1e-9))
+    engines = [
+        (functools.partial(trimesh.ray.parent.RayMesh, engine=scene), 1e-9)
+        for scene in ray_scenes()
+    ]
     if trimesh.ray.has_embree:
+        # embreex fallback: delete with its deprecation
         embree = trimesh.ray.ray_pyembree.RayMeshIntersector
         engines.append((embree, 1e-4))
         engines.append((functools.partial(embree, scale_to_box=False), 1e-4))

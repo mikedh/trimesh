@@ -68,8 +68,7 @@ class VoxelGridTest(g.unittest.TestCase):
         """
         Test marching cubes on a matrix
         """
-        has_trimkit = g.trimesh.util.has_module("trimkit")
-        if not (has_trimkit or g.trimesh.util.has_module("skimage")):
+        if not (g.has_trimkit or g.trimesh.util.has_module("skimage")):
             g.log.warning("no trimkit or skimage, skipping marching cubes test")
             return
 
@@ -91,7 +90,7 @@ class VoxelGridTest(g.unittest.TestCase):
                         (filled.max(axis=0) + 0.5) * pitch,
                     ],
                 )
-                if not has_trimkit:
+                if not g.has_trimkit:
                     continue
                 # closed, with exactly one vertex halfway between each
                 # filled cell and each empty cell beside it
