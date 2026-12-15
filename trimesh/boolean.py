@@ -5,6 +5,8 @@ boolean.py
 Do boolean operations on meshes using either Blender or Manifold.
 """
 
+import functools
+
 import numpy as np
 
 from . import interfaces
@@ -47,7 +49,7 @@ def difference(
       A `Trimesh` that contains `meshes[0] - meshes[1:]`
     """
 
-    return _engines[engine](
+    return _get_engines()[engine](
         meshes, operation="difference", check_volume=check_volume, **kwargs
     )
 
@@ -79,7 +81,7 @@ def union(
     union
       A `Trimesh` that contains the union of all passed meshes.
     """
-    return _engines[engine](
+    return _get_engines()[engine](
         meshes, operation="union", check_volume=check_volume, **kwargs
     )
 
@@ -111,7 +113,7 @@ def intersection(
     intersection
       A `Trimesh` that contains the intersection geometry.
     """
-    return _engines[engine](
+    return _get_engines()[engine](
         meshes, operation="intersection", check_volume=check_volume, **kwargs
     )
 
@@ -181,32 +183,48 @@ def boolean_manifold(
     )
 
 
-# which backend boolean engines do we have
-_engines: dict[str, Callable] = {}
+@functools.cache
+def _get_engines() -> dict[str, Callable]:
+    """
+    Find which backend boolean engines we have.
 
-if isinstance(Manifold, ExceptionWrapper):
-    # manifold isn't available so use the import error
-    _engines["manifold"] = Manifold
-else:
-    # manifold3d is the preferred option
-    _engines["manifold"] = boolean_manifold
+    Checking for `blender` searches `PATH` which can take
+    seconds on Windows so this waits until a boolean is run.
+    """
+    _engines: dict[str, Callable] = {}
+
+    if isinstance(Manifold, ExceptionWrapper):
+        # manifold isn't available so use the import error
+        _engines["manifold"] = Manifold
+    else:
+        # manifold3d is the preferred option
+        _engines["manifold"] = boolean_manifold
+
+    if interfaces.blender.exists:
+        # we have `blender` in the path which  we can call with subprocess
+        _engines["blender"] = interfaces.blender.boolean
+    else:
+        # failing that add a helpful error message
+        _engines["blender"] = ExceptionWrapper(ImportError("`blender` is not in `PATH`"))
+
+    # pick the first value that isn't an ExceptionWrapper.
+    _engines[None] = next(
+        (v for v in _engines.values() if not isinstance(v, ExceptionWrapper)),
+        ExceptionWrapper(
+            ImportError(
+                "No boolean backend: `pip install manifold3d` or install `blender`"
+            )
+        ),
+    )
+    return _engines
 
 
-if interfaces.blender.exists:
-    # we have `blender` in the path which  we can call with subprocess
-    _engines["blender"] = interfaces.blender.boolean
-else:
-    # failing that add a helpful error message
-    _engines["blender"] = ExceptionWrapper(ImportError("`blender` is not in `PATH`"))
-
-# pick the first value that isn't an ExceptionWrapper.
-_engines[None] = next(
-    (v for v in _engines.values() if not isinstance(v, ExceptionWrapper)),
-    ExceptionWrapper(
-        ImportError("No boolean backend: `pip install manifold3d` or install `blender`")
-    ),
-)
-
-engines_available = {
-    k for k, v in _engines.items() if not isinstance(v, ExceptionWrapper)
-}
+def __getattr__(name: str):
+    # these were module attributes evaluated on import
+    if name == "_engines":
+        return _get_engines()
+    if name == "engines_available":
+        return {
+            k for k, v in _get_engines().items() if not isinstance(v, ExceptionWrapper)
+        }
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

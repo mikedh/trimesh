@@ -1,3 +1,4 @@
+import functools
 import os
 import platform
 
@@ -7,35 +8,53 @@ from ..resources import get_string
 from ..typed import BooleanOperationType, Floating, Iterable
 from .generic import MeshScript
 
-if platform.system() == "Windows":
-    # try to find Blender install on Windows
-    # split existing path by delimiter
-    _search_path = [i for i in os.environ.get("PATH", "").split(";") if len(i) > 0]
-    for pf in [r"C:\Program Files", r"C:\Program Files (x86)"]:
-        pf = os.path.join(pf, "Blender Foundation")
-        if os.path.exists(pf):
-            for p in os.listdir(pf):
-                if "Blender" in p:
-                    _search_path.append(os.path.join(pf, p))
-    _search_path = ";".join(set(_search_path))
-    log.debug("searching for blender in: %s", _search_path)
-elif platform.system() == "Darwin":
-    # try to find Blender on Mac OSX
-    _search_path = [i for i in os.environ.get("PATH", "").split(":") if len(i) > 0]
-    _search_path.extend(
-        [
-            "/Applications/blender.app/Contents/MacOS",
-            "/Applications/Blender.app/Contents/MacOS",
-            "/Applications/Blender/blender.app/Contents/MacOS",
-        ]
-    )
-    _search_path = ":".join(set(_search_path))
-    log.debug("searching for blender in: %s", _search_path)
-else:
-    _search_path = os.environ.get("PATH", "")
 
-_blender_executable = util.which("blender", path=_search_path)
-exists = _blender_executable is not None
+@functools.cache
+def _find_blender() -> str | None:
+    """
+    Find the Blender executable, or None if it isn't installed.
+
+    Searching `PATH` can take seconds on Windows so this
+    runs the first time something needs Blender, not on import.
+    """
+    if platform.system() == "Windows":
+        # try to find Blender install on Windows
+        # split existing path by delimiter
+        _search_path = [i for i in os.environ.get("PATH", "").split(";") if len(i) > 0]
+        for pf in [r"C:\Program Files", r"C:\Program Files (x86)"]:
+            pf = os.path.join(pf, "Blender Foundation")
+            if os.path.exists(pf):
+                for p in os.listdir(pf):
+                    if "Blender" in p:
+                        _search_path.append(os.path.join(pf, p))
+        _search_path = ";".join(set(_search_path))
+        log.debug("searching for blender in: %s", _search_path)
+    elif platform.system() == "Darwin":
+        # try to find Blender on Mac OSX
+        _search_path = [i for i in os.environ.get("PATH", "").split(":") if len(i) > 0]
+        _search_path.extend(
+            [
+                "/Applications/blender.app/Contents/MacOS",
+                "/Applications/Blender.app/Contents/MacOS",
+                "/Applications/Blender/blender.app/Contents/MacOS",
+            ]
+        )
+        _search_path = ":".join(set(_search_path))
+        log.debug("searching for blender in: %s", _search_path)
+    else:
+        _search_path = os.environ.get("PATH", "")
+
+    return util.which("blender", path=_search_path)
+
+
+def __getattr__(name: str):
+    # these were module attributes found on import
+    if name == "exists":
+        return _find_blender() is not None
+    if name == "_blender_executable":
+        return _find_blender()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 # a map that translates:
 # `trimesh.BooleanOperationType` -> blender value
@@ -79,7 +98,7 @@ def boolean(
     result
       The result of the boolean operation on the provided meshes.
     """
-    if not exists:
+    if _find_blender() is None:
         raise ValueError("No blender available!")
     if check_volume and not all(m.is_volume for m in meshes):
         raise ValueError("Not all meshes are volumes!")
@@ -107,7 +126,7 @@ def boolean(
         .replace("$USE_SELF", f"{use_self}")
     )
     with MeshScript(meshes=meshes, script=script, debug=debug) as blend:
-        result = blend.run(_blender_executable + " --background --python $SCRIPT")
+        result = blend.run(_find_blender() + " --background --python $SCRIPT")
 
     result = util.make_sequence(result)
     for m in result:
@@ -126,7 +145,7 @@ def unwrap(
     """
     Run an unwrap operation using blender.
     """
-    if not exists:
+    if _find_blender() is None:
         raise ValueError("No blender available!")
 
     # get the template from our resources folder
@@ -136,7 +155,7 @@ def unwrap(
     )
 
     with MeshScript(meshes=[mesh], script=script, exchange="obj", debug=debug) as blend:
-        result = blend.run(_blender_executable + " --background --python $SCRIPT")
+        result = blend.run(_find_blender() + " --background --python $SCRIPT")
 
     for m in util.make_sequence(result):
         # blender returns actively incorrect face normals

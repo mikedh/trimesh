@@ -8,6 +8,7 @@ Exporting meshes as binvox files requires the
 """
 
 import collections
+import functools
 import os
 import subprocess
 from tempfile import TemporaryDirectory
@@ -19,9 +20,20 @@ from ..base import Trimesh
 from ..typed import ShapeLike
 from ..util import comment_strip, decode_text
 
-# find the executable for binvox in PATH
-binvox_encoder = util.which("binvox")
 Binvox = collections.namedtuple("Binvox", ["rle_data", "shape", "translate", "scale"])
+
+
+@functools.cache
+def _find_binvox() -> str | None:
+    # searching `PATH` can take seconds on Windows so
+    # only look for `binvox` when something asks for it
+    return util.which("binvox")
+
+
+def __getattr__(name: str):
+    if name == "binvox_encoder":
+        return _find_binvox()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _parse_binvox_header(file_obj):
@@ -440,7 +452,7 @@ class Binvoxer:
           executable called `binvox` on your `PATH`.
         """
         if binvox_path is None:
-            encoder = binvox_encoder
+            encoder = _find_binvox()
         else:
             encoder = binvox_path
 
