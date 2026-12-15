@@ -459,6 +459,15 @@ class Scene(Geometry3D):
         return centroid
 
     @caching.cache_decorator
+    def _volume_instances(self):
+        """Transform, geometry name and volume multiplier for each instance."""
+        instances = [self.graph[n] for n in self.graph.nodes_geometry]
+        linear = np.array([m[:3, :3] for m, _ in instances]).reshape((-1, 3, 3))
+        # Reflections flip winding but preserve volume.
+        scale = np.abs(np.linalg.det(linear))
+        return [(m, g, s) for (m, g), s in zip(instances, scale)]
+
+    @caching.cache_decorator
     def center_mass(self) -> NDArray:
         """
         Find the center of mass for every instance in the scene.
@@ -468,38 +477,36 @@ class Scene(Geometry3D):
         center_mass : (3,) float
           The center of mass of the scene
         """
-        # get the center of mass and volume for each geometry
+        # get the local center and mass once per geometry
         center_mass = {
-            k: m.center_mass
-            for k, m in self.geometry.items()
-            if hasattr(m, "center_mass")
+            k: getattr(m, "center_mass", None) for k, m in self.geometry.items()
         }
-        mass = {k: m.mass for k, m in self.geometry.items() if hasattr(m, "mass")}
-
-        # get the geometry name and transform for each instance
-        graph = self.graph
-        instance = [graph[n] for n in graph.nodes_geometry]
+        mass = {k: getattr(m, "mass", None) for k, m in self.geometry.items()}
 
         # only instances whose geometry has mass properties can
         # contribute to the center of mass: other geometry types
         # (e.g. Path3D) have neither a center of mass nor a mass, and
         # including them here either raised a KeyError or misaligned
         # the transformed centers with their weights
-        instance = [(mat, g) for mat, g in instance if g in center_mass and g in mass]
+        instance = [
+            (mat, g, s)
+            for mat, g, s in self._volume_instances
+            if s and center_mass.get(g) is not None and mass.get(g) is not None
+        ]
         if len(instance) == 0:
             raise ValueError(
                 "Scene has no geometry with mass properties: center of mass is undefined"
             )
 
         # get the transformed center of mass for each instance
-        transformed = np.array(
-            [np.dot(mat, np.append(center_mass[g], 1))[:3] for mat, g in instance],
-            dtype=np.float64,
-        )
-        # weight the center of mass locations by volume
-        weights = np.array([mass[g] for _, g in instance], dtype=np.float64)
-        weights /= weights.sum()
-        return (transformed * weights.reshape((-1, 1))).sum(axis=0)
+        transformed = [
+            mat[:3, :3] @ center_mass[g] + mat[:3, 3] for mat, g, _ in instance
+        ]
+        # weight by each instance's mass, including the change in volume
+        weights = np.array([mass[g] * s for _, g, s in instance], dtype=np.float64)
+        if len(weights) == 1 and weights[0]:
+            return transformed[0]
+        return np.dot(weights / weights.sum(), transformed)
 
     @caching.cache_decorator
     def moment_inertia(self):
@@ -559,17 +566,11 @@ class Scene(Geometry3D):
         Returns
         ------------
         volume : float
-          Summed area of every instanced geometry
+          Summed volume of every instanced geometry
         """
-        # get the area of every geometry that has a volume attribute
-        volume = {n: g.volume for n, g in self.geometry.items() if hasattr(g, "volume")}
-        # sum the volume including instancing
-        return float64(
-            sum(
-                (volume.get(self.graph[n][1], 0.0) for n in self.graph.nodes_geometry),
-                0.0,
-            )
-        )
+        # get the local volume of each geometry
+        volume = {n: getattr(g, "volume", 0.0) for n, g in self.geometry.items()}
+        return float64(sum(volume.get(g, 0.0) * s for _, g, s in self._volume_instances))
 
     @caching.cache_decorator
     def triangles(self) -> NDArray[float64]:

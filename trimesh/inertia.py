@@ -8,6 +8,8 @@ Results validated against known geometries and checked for
 internal consistency.
 """
 
+from math import fsum
+
 import numpy as np
 
 from .typed import ArrayLike, NDArray, Number, float64
@@ -344,20 +346,34 @@ def scene_inertia(scene, transform: ArrayLike | None = None) -> NDArray[float64]
     moment : (3, 3)
       Inertia tensor about requested frame
     """
-    # shortcuts for tight loop
-    graph = scene.graph
-    geoms = scene.geometry
+    frame = np.eye(4) if transform is None else np.asarray(transform, dtype=np.float64)
+    local = {}
+    total = np.zeros((3, 3))
+    for mat, name, scale in scene._volume_instances:
+        if name not in local:
+            props = getattr(scene.geometry[name], "mass_properties", None)
+            if props is None:
+                continue
+            # Recover C = integral(x x.T dm) from inertia = trace(C) I - C.
+            # Sum carefully to keep the small moment of a slender body.
+            second = -props.inertia
+            x, y, z = props.inertia.diagonal()
+            np.fill_diagonal(
+                second, [fsum((-x, y, z)) / 2, fsum((x, -y, z)) / 2, fsum((x, y, -z)) / 2]
+            )
+            local[name] = (props, second)
 
-    # get the matrix ang geometry name for
-    nodes = [graph[n] for n in graph.nodes_geometry]
-    # get the moment of inertia with the mesh moved to a location
-    moments = np.array(
-        [
-            geoms[g].moment_inertia_frame(np.dot(np.linalg.inv(mat), transform))
-            for mat, g in nodes
-            if hasattr(geoms[g], "moment_inertia_frame")
-        ],
-        dtype=np.float64,
-    )
+        # C transforms as A C A.T even under nonuniform scale.
+        props, second = local[name]
+        linear = mat[:3, :3]
+        offset = linear @ props.center_mass + (mat[:3, 3] - frame[:3, 3])
+        total += scale * (
+            linear @ second @ linear.T + props.mass * np.outer(offset, offset)
+        )
 
-    return moments.sum(axis=0)
+    # Sum the other axes directly to avoid cancellation far from the origin.
+    x, y, z = total.diagonal()
+    inertia = -total
+    np.fill_diagonal(inertia, [y + z, x + z, x + y])
+    rotation = frame[:3, :3]
+    return rotation.T @ inertia @ rotation

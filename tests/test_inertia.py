@@ -439,6 +439,43 @@ def test_frame_inertia_box():
     assert g.np.allclose(tm_cube.moment_inertia_frame(t2), inertia2)
 
 
+def test_scaled_instances():
+    # The two nodes share a unit cube, but only the second is scaled and mirrored.
+    scene = g.trimesh.Scene({"box": g.trimesh.creation.box()})
+    matrix = g.tf.scale_and_translate(scale=[-2, 3, 4], translate=[5, 0, 0])
+    scene.graph.update(frame_to="second", geometry="box", matrix=matrix)
+
+    assert g.np.isclose(scene.volume, 25)
+    g.np.testing.assert_allclose(scene.center_mass, [4.8, 0, 0])
+    baked = scene.to_mesh()
+    g.np.testing.assert_allclose(scene.moment_inertia, baked.moment_inertia, atol=1e-12)
+    # Moving the reference point along X must not change inertia about X.
+    frame = g.tf.translation_matrix([1e10, 0, 0])
+    assert g.np.isclose(
+        scene.moment_inertia_frame(frame)[0, 0], baked.moment_inertia[0, 0]
+    )
+
+
+def test_nested_scale_inertia():
+    # Compare the nested glTF transforms with integration in world coordinates.
+    scene = g.get_scene("nested.glb")
+    for mesh in scene.geometry.values():
+        mesh.merge_vertices(merge_norm=True, merge_tex=True)
+    baked = scene.to_mesh()
+    assert baked.is_volume
+    frame = g.tf.rotation_matrix(0.7, [1, 2, 3], [1, 0, 0])
+    g.np.testing.assert_allclose(
+        scene.moment_inertia_frame(frame), baked.moment_inertia_frame(frame)
+    )
+
+
+def test_slender_scene_inertia():
+    # The moment about X is smaller than a rounding unit of the other moments.
+    rod = g.trimesh.creation.box(extents=[1e9, 1, 1])
+    scene = g.trimesh.Scene(rod)
+    g.np.testing.assert_allclose(scene.moment_inertia, rod.moment_inertia)
+
+
 def test_scene():
     # check our transforming of inertia matrices using the
     # parallel axis theorum by checking the inertia of a scene
