@@ -611,5 +611,141 @@ def test_no_vertices():
     assert len(empty.geometry) == 0
 
 
+def test_scene_export_mixed_attribute_offsets():
+    # Exporting a scene mixing meshes with and without UVs / normals / faces
+    # must track v, vt, and vn offsets independently and write faces in
+    # OBJ `v/vt/vn` order.
+    np = g.np
+    trimesh = g.trimesh
+
+    plain = trimesh.creation.box()
+    tex1 = trimesh.creation.box()
+    tex1.apply_translation([3.0, 0.0, 0.0])
+    uv1 = np.column_stack(
+        [
+            np.linspace(0.0, 1.0, len(tex1.vertices)),
+            np.linspace(1.0, 0.0, len(tex1.vertices)),
+        ]
+    )
+    tex1.visual = trimesh.visual.TextureVisuals(
+        uv=uv1,
+        material=trimesh.visual.material.SimpleMaterial(
+            name="mat1", diffuse=[255, 0, 0, 255]
+        ),
+    )
+
+    tex2 = trimesh.creation.box()
+    tex2.apply_translation([6.0, 0.0, 0.0])
+    uv2 = np.column_stack(
+        [
+            np.linspace(0.2, 0.8, len(tex2.vertices)),
+            np.linspace(0.3, 0.9, len(tex2.vertices)),
+        ]
+    )
+    tex2.visual = trimesh.visual.TextureVisuals(
+        uv=uv2,
+        material=trimesh.visual.material.SimpleMaterial(
+            name="mat2", diffuse=[0, 255, 0, 255]
+        ),
+    )
+
+    # Case 1: untextured mesh before textured mesh (v offset != vt offset)
+    scene_uv = trimesh.Scene({"plain": plain, "tex1": tex1})
+    obj_uv, mtl_uv = trimesh.exchange.obj.export_obj(
+        scene_uv, include_normals=False, return_texture=True
+    )
+    reloaded_uv = trimesh.load(
+        trimesh.util.wrap_as_stream(obj_uv),
+        file_type="obj",
+        resolver=trimesh.resolvers.ZipResolver(mtl_uv),
+        split_objects=True,
+        group_material=False,
+        process=False,
+    )
+    assert np.allclose(reloaded_uv.geometry["tex1"].visual.uv, uv1)
+
+    # Case 2: PointCloud + untextured + two textured meshes with normals
+    # exercises all three offsets (v, vt, vn) differing simultaneously and
+    # verifies `v/vt/vn` index order as well as non-zero vt offsets.
+    pc = trimesh.PointCloud(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]))
+    scene_mixed = trimesh.Scene({"pc": pc, "plain": plain, "tex1": tex1, "tex2": tex2})
+    obj_mixed, mtl_mixed = trimesh.exchange.obj.export_obj(
+        scene_mixed, include_normals=True, return_texture=True
+    )
+    lines = obj_mixed.splitlines()
+    assert sum(line.startswith("v ") for line in lines) == 27
+    assert sum(line.startswith("vn ") for line in lines) == 24
+    assert sum(line.startswith("vt ") for line in lines) == 16
+
+    reloaded_mixed = trimesh.load(
+        trimesh.util.wrap_as_stream(obj_mixed),
+        file_type="obj",
+        resolver=trimesh.resolvers.ZipResolver(mtl_mixed),
+        split_objects=True,
+        group_material=False,
+        process=False,
+    )
+    assert np.allclose(reloaded_mixed.geometry["tex1"].visual.uv, uv1)
+    assert np.allclose(reloaded_mixed.geometry["tex2"].visual.uv, uv2)
+    assert np.allclose(
+        reloaded_mixed.geometry["plain"].vertex_normals, plain.vertex_normals, atol=1e-6
+    )
+    assert np.allclose(
+        reloaded_mixed.geometry["tex1"].vertex_normals, tex1.vertex_normals, atol=1e-6
+    )
+    assert np.allclose(
+        reloaded_mixed.geometry["tex2"].vertex_normals, tex2.vertex_normals, atol=1e-6
+    )
+
+    # Case 3: include_normals=None must be evaluated per mesh rather than
+    # leaking the first mesh's cache state to later meshes in a scene.
+    class _CachedScene(trimesh.Scene):
+        def __init__(self, items):
+            super().__init__()
+            self._items = items
+
+        def dump(self, concatenate=False):
+            return self._items
+
+    no_vn = trimesh.creation.box()
+    no_vn._cache.clear()
+    no_vn.metadata["name"] = "no_vn"
+    with_vn = trimesh.creation.box()
+    with_vn.apply_translation([4.0, 0.0, 0.0])
+    with_vn.metadata["name"] = "with_vn"
+    _ = with_vn.vertex_normals
+    assert "vertex_normals" not in no_vn._cache.cache
+    assert "vertex_normals" in with_vn._cache.cache
+
+    obj_partial_vn = trimesh.exchange.obj.export_obj(
+        _CachedScene([no_vn, with_vn]), include_normals=None
+    )
+    vn_lines = [line for line in obj_partial_vn.splitlines() if line.startswith("vn ")]
+    assert len(vn_lines) == len(with_vn.vertices)
+    reloaded_partial = trimesh.load(
+        trimesh.util.wrap_as_stream(obj_partial_vn),
+        file_type="obj",
+        split_objects=True,
+        group_material=False,
+        process=False,
+    )
+    assert np.allclose(
+        reloaded_partial.geometry["with_vn"].vertex_normals,
+        with_vn.vertex_normals,
+        atol=1e-6,
+    )
+
+    # Reverse order: cached normals on the first mesh must not force normal
+    # generation on the second mesh when include_normals=None.
+    obj_reverse_vn = trimesh.exchange.obj.export_obj(
+        _CachedScene([with_vn, no_vn]), include_normals=None
+    )
+    vn_lines_rev = [
+        line for line in obj_reverse_vn.splitlines() if line.startswith("vn ")
+    ]
+    assert len(vn_lines_rev) == len(with_vn.vertices)
+    assert "vertex_normals" not in no_vn._cache.cache
+
+
 if __name__ == "__main__":
     test_no_vertices()

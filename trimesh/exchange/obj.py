@@ -859,13 +859,13 @@ def export_obj(
       Contains files that need to be saved in the same
       directory as the exported mesh: {file name : bytes}
     """
-    # store the multiple options for formatting
-    # vertex indexes for faces
+    # store the multiple options for formatting vertex indexes for faces
+    # along with the corresponding counts keys in OBJ `v/vt/vn` order
     face_formats = {
-        ("v",): "{}",
-        ("v", "vn"): "{}//{}",
-        ("v", "vt"): "{}/{}",
-        ("v", "vn", "vt"): "{}/{}/{}",
+        ("v",): ("{}", ("v",)),
+        ("v", "vn"): ("{}//{}", ("v", "vn")),
+        ("v", "vt"): ("{}/{}", ("v", "vt")),
+        ("v", "vn", "vt"): ("{}/{}/{}", ("v", "vt", "vn")),
     }
 
     # check the input
@@ -916,23 +916,31 @@ def export_obj(
 
         # if include_normals is None then
         # only include if they're already stored
-        if include_normals is None:
-            include_normals = "vertex_normals" in current._cache.cache
+        export_normals = (
+            "vertex_normals" in current._cache.cache
+            if include_normals is None
+            else bool(include_normals)
+        )
 
-        if include_normals:
+        exported_vn = 0
+        if export_normals:
             try:
-                converted = util.array_to_string(
-                    current.vertex_normals,
-                    col_delim=" ",
-                    row_delim="\nvn ",
-                    digits=digits,
-                )
-                # if vertex normals are stored in cache export them
-                face_type.append("vn")
-                export.append("vn " + converted)
+                normals = current.vertex_normals
+                if len(normals) > 0:
+                    converted = util.array_to_string(
+                        normals,
+                        col_delim=" ",
+                        row_delim="\nvn ",
+                        digits=digits,
+                    )
+                    # if vertex normals are stored in cache export them
+                    face_type.append("vn")
+                    export.append("vn " + converted)
+                    exported_vn = len(normals)
             except BaseException:
                 log.debug("failed to convert vertex normals", exc_info=True)
 
+        exported_vt = 0
         # collect materials into a dict
         if include_texture and hasattr(current.visual, "uv"):
             try:
@@ -955,34 +963,47 @@ def export_obj(
                 tex_name = materials[hashed][1]
 
                 # export the UV coordinates
-                if len(np.shape(getattr(current.visual, "uv", None))) == 2:
+                uv = getattr(current.visual, "uv", None)
+                if uv is not None and len(np.shape(uv)) == 2 and len(uv) > 0:
                     converted = util.array_to_string(
-                        current.visual.uv, col_delim=" ", row_delim="\nvt ", digits=digits
+                        uv, col_delim=" ", row_delim="\nvt ", digits=digits
                     )
                     # if vertex texture exists and is the right shape
                     face_type.append("vt")
                     # add the uv coordinates
                     export.append("vt " + converted)
+                    exported_vt = len(uv)
                 # add the directive to use the exported material
                 export.appendleft(f"usemtl {tex_name}")
             except BaseException:
                 log.debug("failed to convert UV coordinates", exc_info=True)
 
         # the format for a single vertex reference of a face
-        face_format = face_formats[tuple(face_type)]
+        face_format, offset_keys = face_formats[tuple(face_type)]
         # add the exported faces to the export if available
-        if hasattr(current, "faces"):
-            export.append(
-                "f "
-                + util.array_to_string(
-                    current.faces + 1 + counts["v"],
+        if hasattr(current, "faces") and len(current.faces) > 0:
+            offsets = [counts[k] for k in offset_keys]
+            if all(offset == offsets[0] for offset in offsets):
+                faces_str = util.array_to_string(
+                    current.faces + 1 + offsets[0],
                     col_delim=" ",
                     row_delim="\nf ",
                     value_format=face_format,
                 )
-            )
-        # offset our vertex position
+            else:
+                stacked = np.stack(
+                    [current.faces + 1 + offset for offset in offsets],
+                    axis=-1,
+                )
+                row_format = " ".join([face_format] * current.faces.shape[1])
+                faces_str = ("\nf ".join([row_format] * len(current.faces))).format(
+                    *stacked.ravel().tolist()
+                )
+            export.append("f " + faces_str)
+        # offset our element positions for subsequent meshes
         counts["v"] += len(current.vertices)
+        counts["vn"] += exported_vn
+        counts["vt"] += exported_vt
 
         # add object name if found in metadata
         if "name" in current.metadata:
