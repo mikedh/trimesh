@@ -64,7 +64,6 @@ Trimesh has a lot of soft-required upstream packages, and we try to make sure th
 |`sympy`| Evaluate symbolic algebra | | `recommend`|
 |`xxhash`| Quickly hash arrays, used for our cache checking | | `easy`|
 |`charset-normalizer`| When we fail to decode text as UTF-8 we then check with charset-normalizer which guesses an encoding,  letting us load files even with weird encodings. | | `easy`|
-|`colorlog`| Printing logs with colors. | | `easy`|
 |`pillow`| Reading raster images for textures and render polygons into raster images. | | `easy`|
 |`svg.path`| Parsing SVG path strings. | | `easy`|
 |`jsonschema`| Validating our exports for formats like GLTF. | | `easy`|

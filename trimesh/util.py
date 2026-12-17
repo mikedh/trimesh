@@ -7,6 +7,7 @@ import base64
 import collections
 import json
 import logging
+import os
 import random
 import shutil
 import time
@@ -871,7 +872,7 @@ def attach_to_log(
     level: Integer = logging.DEBUG,
     handler: logging.Handler | None = None,
     loggers: MutableSet[logging.Logger] | None = None,
-    colors: bool = True,
+    colors: bool | None = None,
     capture_warnings: bool = True,
     blacklist: Iterable[str] | None = None,
     only_parent: bool = True,
@@ -887,8 +888,9 @@ def attach_to_log(
       Handler to attach
     loggers : None or (n,) logging.Logger
       If None, will try to attach to all available
-    colors : bool
-      If True try to use colorlog formatter
+    colors : None or bool
+      Color level names with ANSI codes: None detects a terminal
+      from the handler's stream, `TERM` and `NO_COLOR`.
     blacklist : (n,) str
       Names of loggers NOT to attach to
     only_parent
@@ -914,36 +916,36 @@ def attach_to_log(
     # make sure we log warnings from the warnings module
     logging.captureWarnings(capture_warnings)
 
+    # if no handler was passed use a StreamHandler
+    if handler is None:
+        handler = logging.StreamHandler()
+
     # create a basic formatter
     formatter = logging.Formatter(
         "[%(asctime)s] %(levelname)-7s (%(filename)s:%(lineno)3s) %(message)s",
         "%Y-%m-%d %H:%M:%S",
     )
+    if colors is None:
+        # color a terminal unless it is "dumb" or the user opted out via NO_COLOR
+        colors = (
+            getattr(getattr(handler, "stream", None), "isatty", bool)()
+            and os.environ.get("TERM") != "dumb"
+            and "NO_COLOR" not in os.environ
+        )
     if colors:
-        try:
-            from colorlog import ColoredFormatter
 
-            formatter = ColoredFormatter(
-                (
-                    "%(log_color)s%(levelname)-8s%(reset)s "
-                    + "%(filename)17s:%(lineno)-4s  %(blue)4s%(message)s"
-                ),
-                datefmt=None,
-                reset=True,
-                log_colors={
-                    "DEBUG": "cyan",
-                    "INFO": "green",
-                    "WARNING": "yellow",
-                    "ERROR": "red",
-                    "CRITICAL": "red",
-                },
-            )
-        except ImportError:
-            pass
+        class ColorFormatter(logging.Formatter):
+            # ANSI foreground by `levelno // 10`: NOTSET plain, DEBUG cyan,
+            # INFO green, WARNING yellow, ERROR and CRITICAL red
+            ansi = (0, 36, 32, 33, 31, 31)
 
-    # if no handler was passed use a StreamHandler
-    if handler is None:
-        handler = logging.StreamHandler()
+            def format(self, record: logging.LogRecord) -> str:
+                code = self.ansi[min(record.levelno // 10, 5)]
+                return (
+                    f"\033[{code}m{record.levelname:<8}\033[0m {super().format(record)}"
+                )
+
+        formatter = ColorFormatter("%(filename)17s:%(lineno)-4s  %(message)s")
 
     # add the formatters and set the level
     handler.setFormatter(formatter)

@@ -12,7 +12,6 @@ import os
 import subprocess
 
 import jsmin
-import requests
 from lxml import html
 
 cwd = os.path.abspath(os.path.expanduser(os.path.dirname(__file__)))
@@ -30,13 +29,9 @@ def minify(path):
     path: str, path of resource
     """
 
-    if path.startswith("http"):
-        data = requests.get(path).content.decode("ascii", errors="ignore")
-        print("downloaded", path, len(data))
-    else:
-        with open(path, "rb") as f:
-            # some upstream JS uses unicode spaces -_-
-            data = f.read().decode("ascii", errors="ignore")
+    with open(path, "rb") as f:
+        # some upstream JS uses unicode spaces -_-
+        data = f.read().decode("ascii", errors="ignore")
     # don't re-minify
     if ".min." in path:
         return data
