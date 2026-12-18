@@ -2194,11 +2194,15 @@ def _append_material(mat, tree, buffer_items, mat_hashes, extension_webp):
     index : int
       Index at which material was added
     """
-    # materials are hashable
-    hashed = hash(mat)
+    # materials are hashable but that reads every pixel of a texture
+    # so only hash each material object once and then look it up by `id`
+    # and keep the material so its `id` can't be reused during export
+    if id(mat) not in mat_hashes:
+        mat_hashes[id(mat)] = (hash(mat), mat)
+    hashed = mat_hashes[id(mat)][0]
     # check stored material indexes to see if material
     # has already been added
-    if mat_hashes is not None and hashed in mat_hashes:
+    if hashed in mat_hashes:
         return mat_hashes[hashed]
 
     # convert passed input to PBR if necessary

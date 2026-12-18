@@ -289,8 +289,9 @@ def oriented_bounds(obj, angle_digits=1, ordered=True, normal=None, coplanar_tol
         # and there is the 'rotating calipers' algorithm which avoids this
         # however, we have reduced n with a convex hull and numpy dot products
         # are extremely fast so in practice this usually ends up being fine
-        x = np.dot(edge_vectors, edge_vert[:, 0, :2].T)
-        y = np.dot(perp_vectors, edge_vert[:, 0, :2].T)
+        outline = projected[grouping.unique_bincount(edges.ravel()), :2].T
+        x = np.dot(edge_vectors, outline)
+        y = np.dot(perp_vectors, outline)
         area = ((x.max(axis=1) - x.min(axis=1)) * (y.max(axis=1) - y.min(axis=1))).min()
 
         # the volume is 2D area plus the projected height

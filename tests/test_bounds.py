@@ -108,6 +108,19 @@ class BoundsTest(g.unittest.TestCase):
                     extents_tf = g.np.diff(transformed_bounds, axis=0).reshape(dimension)
                     assert g.np.allclose(extents_tf, extents)
 
+            # a 3D box has a side flat on a face of the convex hull so
+            # if no angles are merged it is the smallest of those boxes
+            for _i in range(25):
+                hull = g.trimesh.convex.convex_hull(r.random((10, 3)))
+                volume = g.np.prod(
+                    g.trimesh.bounds.oriented_bounds(hull, angle_digits=10)[1]
+                )
+                flat = [
+                    g.np.prod(g.trimesh.bounds.oriented_bounds(hull, normal=n)[1])
+                    for n in hull.face_normals
+                ]
+                assert g.np.isclose(volume, min(flat))
+
     def test_obb_coplanar_points(self):
         """
         Test OBB functions with coplanar points as input

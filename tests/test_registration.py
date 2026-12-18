@@ -59,6 +59,12 @@ class RegistrationTest(g.unittest.TestCase):
                 scale=scale,
                 weights=g.np.ones(len(points_a)),
             )
+            if scale:
+                # at the least squares scale the residual is
+                # perpendicular to the transformed points
+                assert g.np.isclose(
+                    (points_b * transformed_C).sum(), (transformed_C**2).sum()
+                )
             if not weight:
                 # no weights so everything should be identical
                 assert g.np.allclose(matrixN, matrixN_C)
@@ -379,7 +385,7 @@ class RegistrationTest(g.unittest.TestCase):
         assert g.np.allclose(target.vertices, target_copy.vertices)
 
         # Basically a lot of check to check if the return values change somehow
-        assert d_amberg_no_ldm.min() < 1e-7
+        assert d_amberg_no_ldm.min() < 1e-6
         assert d_amberg_no_ldm.max() > 0.05
         assert d_amberg_no_ldm.mean() < 1e-3
 

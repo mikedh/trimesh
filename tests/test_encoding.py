@@ -95,10 +95,21 @@ class EncodingTest(g.unittest.TestCase):
     def test_dense(self):
         for encoding in encodings:
             self._test_dense(encoding, dense_data)
+            # a single index is gathered as a single value
+            np.testing.assert_equal(encoding.gather_nd(indices[:1]), [True])
 
     def test_rle(self):
         for encoding in encodings:
             self._test_rle(encoding.flat, dense_data.reshape((-1,)))
+        # narrow or non-binary values should sum the same as dense
+        for dtype in (np.uint8, bool):
+            encoding = enc.RunLengthEncoding(np.array([200, 2, 100, 3], np.uint8), dtype)
+            assert encoding.sum == encoding.dense.sum()
+        # factories should work with their default dtype
+        flat = dense_data.reshape(-1)
+        for cls in (enc.RunLengthEncoding, enc.BinaryRunLengthEncoding):
+            self._test_dense(cls.from_rle(rl.dense_to_rle(flat)), flat)
+            self._test_dense(cls.from_brle(rl.dense_to_brle(flat)), flat)
 
     def test_brle(self):
         for encoding in encodings:
@@ -119,6 +130,16 @@ class EncodingTest(g.unittest.TestCase):
             for ax in axes:
                 self._test_flipped(encoding, dense_data, ax)
             self.assertTrue(encoding.flip((0, 0)) is encoding)
+        # flat run length encodings reverse natively and keep their dtype
+        flat = dense_data.reshape(-1)
+        for data in (flat, ~flat):
+            for encoding in (
+                enc.RunLengthEncoding.from_dense(data, dtype=bool),
+                enc.BinaryRunLengthEncoding.from_dense(data),
+            ):
+                flipped = encoding.flip(0).dense
+                assert flipped.dtype == bool
+                np.testing.assert_equal(flipped, data[::-1])
 
     def test_transpose(self):
         perms = (
@@ -167,6 +188,11 @@ class EncodingTest(g.unittest.TestCase):
         np.testing.assert_equal(calculated_padding, padding)
         np.testing.assert_equal(stripped.shape, base_shape)
         np.testing.assert_equal(stripped.dense, 1)
+        # a binary run length encoding should strip the same as dense
+        flat = enc.DenseEncoding(dense.reshape(-1))
+        binary = enc.BinaryRunLengthEncoding.from_dense(flat.dense)
+        np.testing.assert_equal(binary.stripped[1], flat.stripped[1])
+        np.testing.assert_equal(binary.stripped[0].dense, flat.stripped[0].dense)
 
     def test_sparse_stripped(self):
         box = g.trimesh.primitives.Box()

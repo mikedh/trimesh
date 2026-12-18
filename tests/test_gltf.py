@@ -660,6 +660,20 @@ class GLTFTest(g.unittest.TestCase):
         # both meshes should be contained in the export
         assert len(header["meshes"]) == 2
 
+        # hashing reads every pixel of a texture so each material object
+        # should only be hashed once no matter how many meshes use it
+        from unittest import mock
+
+        Simple = g.trimesh.visual.material.SimpleMaterial
+        with mock.patch.object(
+            Simple, "__hash__", autospec=True, side_effect=Simple.__hash__
+        ) as hashed:
+            shared = g.trimesh.Scene([a, b, a, b]).export(file_type="gltf")
+        assert hashed.call_count == 2
+        shared = g.json.loads(shared["model.gltf"].decode("utf-8"))
+        assert len(shared["materials"]) == 1
+        assert [m["primitives"][0]["material"] for m in shared["meshes"]] == [0] * 4
+
         # get a reloaded version
         export = scene.export(file_type="glb", unitize_normals=True)
         validate_glb(export)
