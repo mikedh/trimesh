@@ -348,16 +348,28 @@ def scene_inertia(scene, transform: ArrayLike | None = None) -> NDArray[float64]
     graph = scene.graph
     geoms = scene.geometry
 
-    # get the matrix ang geometry name for
-    nodes = [graph[n] for n in graph.nodes_geometry]
-    # get the moment of inertia with the mesh moved to a location
-    moments = np.array(
-        [
-            geoms[g].moment_inertia_frame(np.dot(np.linalg.inv(mat), transform))
-            for mat, g in nodes
-            if hasattr(geoms[g], "moment_inertia_frame")
-        ],
-        dtype=np.float64,
-    )
+    tf = np.eye(4, dtype=np.float64) if transform is None else np.asarray(transform, dtype=np.float64)
+    rot_f = tf[:3, :3]
+    trans_f = tf[:3, 3]
 
-    return moments.sum(axis=0)
+    # get the matrix and geometry name for each instance
+    nodes = [graph[n] for n in graph.nodes_geometry]
+    total = np.zeros((3, 3), dtype=np.float64)
+    eye3 = np.eye(3, dtype=np.float64)
+    for mat, g in nodes:
+        geom = geoms[g]
+        if not hasattr(geom, "moment_inertia_frame"):
+            continue
+        A = np.asarray(mat[:3, :3], dtype=np.float64)
+        det_a = abs(float(np.linalg.det(A)))
+        I_loc = np.asarray(geom.moment_inertia, dtype=np.float64)
+        sigma_loc = 0.5 * np.trace(I_loc) * eye3 - I_loc
+        sigma_world = det_a * (A @ sigma_loc @ A.T)
+        I_world_com = np.trace(sigma_world) * eye3 - sigma_world
+        m_world = det_a * float(geom.mass)
+        c_world = A @ np.asarray(geom.center_mass, dtype=np.float64) + mat[:3, 3]
+        shift = trans_f - c_world
+        I_shifted = I_world_com + m_world * (np.dot(shift, shift) * eye3 - np.outer(shift, shift))
+        total += rot_f.T @ I_shifted @ rot_f
+
+    return total

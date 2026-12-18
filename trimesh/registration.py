@@ -308,17 +308,22 @@ def procrustes(
 
     u, _s, vh = np.linalg.svd(target)
 
+    d_sign = 1.0 if reflection else float(np.linalg.det(np.dot(u, vh)))
     if reflection:
         R = np.dot(u, vh)
     else:
         # no reflection allowed, so determinant must be 1.0
-        R = np.dot(np.dot(u, np.diag([1, 1, np.linalg.det(np.dot(u, vh))])), vh)
+        R = np.dot(np.dot(u, np.diag([1.0, 1.0, d_sign])), vh)
 
-    # Compute our 4D transformation matrix encoding
-    # a -> (R @ (a - acenter)/ascale) * bscale + bcenter
-    #    = (bscale/ascale)R @ a + (bcenter - (bscale/ascale)R @ acenter)
-    translation = bcenter - (bscale / ascale) * np.dot(R, acenter)
-    matrix = np.hstack((bscale / ascale * R, translation.reshape(-1, 1)))
+    if scale:
+        s_trace = float(_s[:-1].sum() + d_sign * _s[-1])
+        c_scale = (bscale / ascale) * s_trace if ascale > 0 else 0.0
+    else:
+        c_scale = 1.0
+
+    # Compute our 4D transformation matrix encoding Umeyama optimal similarity
+    translation = bcenter - c_scale * np.dot(R, acenter)
+    matrix = np.hstack((c_scale * R, translation.reshape(-1, 1)))
     matrix = np.vstack((matrix, np.array([0.0] * (a.shape[1]) + [1.0]).reshape(1, -1)))
 
     if return_cost:

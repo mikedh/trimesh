@@ -393,25 +393,31 @@ def subdivide_loop(vertices, faces, iterations=None):
 
         # beta = 1 / k * (5 / 8 - (3 / 8 + 1 / 4 * np.cos(2 * np.pi / k)) ** 2)
         # simplified with sympy.parse_expr('...').simplify()
-        beta = (40.0 - (2.0 * np.cos(2 * np.pi / k) + 3) ** 2) / (64 * k)
+        k_safe = np.maximum(k, 1)
+        beta = np.where(
+            k > 0,
+            (40.0 - (2.0 * np.cos(2 * np.pi / k_safe) + 3) ** 2) / (64 * k_safe),
+            0.0,
+        )
         even = (
             beta[:, None] * vertices_[neighbors].sum(1)
             + (1 - k[:, None] * beta[:, None]) * vertices
         )
 
-        # calculate even vertices for the boundary case
+        # calculate even vertices for the boundary case using only boundary edges
         if edge_bound_mask.any():
-            # boundary vertices from boundary edges
+            bound_edges = edges[unique][~edge_inter_mask]
             vrt_bound_mask = np.zeros(len(vertices), dtype=bool)
-            vrt_bound_mask[np.unique(edges[unique][~edge_inter_mask])] = True
-            # one boundary vertex has two neighbor boundary vertices (set
-            # others as -1)
-            boundary_neighbors = neighbors[vrt_bound_mask]
-            boundary_neighbors[~vrt_bound_mask[neighbors[vrt_bound_mask]]] = -1
-
+            vrt_bound_mask[np.unique(bound_edges)] = True
+            bound_adj = graph.neighbors(edges=bound_edges, max_index=len(vertices))
+            bound_idx = np.nonzero(vrt_bound_mask)[0]
+            boundary_neighbors = np.array(
+                list(zip_longest(*[bound_adj[i] for i in bound_idx], fillvalue=-1))
+            ).T
+            b_count = np.maximum((boundary_neighbors != -1).sum(axis=1, keepdims=True), 1)
             even[vrt_bound_mask] = (
-                vertices_[boundary_neighbors].sum(axis=1) / 8.0
-                + (3.0 / 4.0) * vertices[vrt_bound_mask]
+                0.25 * vertices_[boundary_neighbors].sum(axis=1) / b_count
+                + 0.75 * vertices[vrt_bound_mask]
             )
 
         # the new faces with odd vertices
