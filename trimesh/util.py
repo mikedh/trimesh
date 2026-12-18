@@ -1356,16 +1356,12 @@ def comment_strip(text: str, starts_with: str = "#", new_line: str = "\n") -> st
 
     # start by splitting into chunks by the comment indicator
     split = (text + new_line).split(starts_with)
-
-    # special case files that start with a comment
-    if text.startswith(starts_with):
-        lead = ""
-    else:
-        lead = split[0]
+    # the first chunk is the text before any comment so take
+    # it as the lead and blank it so it isn't stripped as a comment
+    lead, split[0] = split[0], ""
 
     # take each comment up until the newline
-    # the first chunk is the leading string, not a comment
-    removed = [i.split(new_line, 1) for i in split[1:]]
+    removed = [i.split(new_line, 1) for i in split]
     # add the leading string back on
     result = (
         lead

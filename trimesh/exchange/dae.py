@@ -390,9 +390,9 @@ def _unparse_material(material):
         shininess = material.roughnessFactor
         if shininess is None:
             shininess = 1.0
-        # a perfectly smooth surface (roughness 0) has infinite
-        # shininess, so keep it finite and invertible on load
-        shininess = 2.0 / max(float(shininess), 1e-3) ** 2 - 2.0
+        # floor at the float32 resolution of roughness so a perfect
+        # mirror exports a finite exponent that reloads within 1.2e-7
+        shininess = 2.0 / max(shininess, np.finfo(np.float32).eps) ** 2 - 2.0
 
         effect = collada.material.Effect(
             uuid.uuid4().hex,

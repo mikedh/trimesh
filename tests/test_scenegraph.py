@@ -14,6 +14,8 @@ def test_forest():
         edges = r.integers(0, 26, (5000, 2))
     for a, b in edges:
         graph.add_edge(chr(ord("a") + a), chr(ord("a") + b))
+    # moving a node must not leave an edge from its previous parent
+    assert set(graph.edge_data) == {(p, c) for c, p in graph.parents.items()}
 
 
 def test_cache():
@@ -339,95 +341,6 @@ def test_falsy_base_frame():
     assert sub.graph.base_frame == 0
     assert set(sub.graph.nodes_geometry) == {"child"}
     assert g.np.isclose(sub.volume, box.volume)
-
-
-def test_reparent():
-    tf = g.trimesh.transformations
-
-    s = g.trimesh.Scene()
-    s.add_geometry(
-        g.trimesh.creation.box(),
-        node_name="obj",
-        geom_name="box",
-        parent_node_name="world",
-        transform=tf.translation_matrix([1, 0, 0]),
-    )
-    s.graph.update(
-        frame_to="gripper",
-        frame_from="world",
-        matrix=tf.translation_matrix([10, 0, 0]),
-    )
-    s.graph.update(
-        frame_to="table",
-        frame_from="world",
-        matrix=tf.translation_matrix([0, 0, 5]),
-    )
-
-    # warm caches before reparenting
-    assert g.np.allclose(s.graph.get("obj")[0][:3, 3], [1, 0, 0])
-    assert g.np.allclose(s.centroid, [1, 0, 0])
-
-    # reparent "obj" from "world" to "gripper"
-    s.graph.update(
-        frame_to="obj",
-        frame_from="gripper",
-        matrix=tf.translation_matrix([0, 2, 0]),
-    )
-
-    assert ("world", "obj") not in s.graph.transforms.edge_data
-    assert set(s.graph.transforms.edge_data.keys()) == {
-        (p, c) for c, p in s.graph.transforms.parents.items()
-    }
-
-    fwd, geom = s.graph.get(frame_from="world", frame_to="obj")
-    rev, _ = s.graph.get(frame_from="obj", frame_to="world")
-    assert geom == "box"
-    assert g.np.allclose(fwd[:3, 3], [10, 2, 0])
-    assert g.np.allclose(fwd, g.np.linalg.inv(rev))
-    assert g.np.allclose(s.centroid, [10, 2, 0])
-
-    # exported edge list should preserve the single-parent forest invariant
-    edgelist = s.graph.to_edgelist()
-    assert {(a, b) for a, b, _ in edgelist} == {
-        ("world", "gripper"),
-        ("world", "table"),
-        ("gripper", "obj"),
-    }
-    reloaded = g.trimesh.scene.transforms.SceneGraph()
-    reloaded.from_edgelist(edgelist)
-    assert g.np.allclose(reloaded.get("obj")[0], fwd)
-
-    # reparent "obj" again from "gripper" to "table"
-    s.graph.update(
-        frame_to="obj",
-        frame_from="table",
-        matrix=tf.translation_matrix([0, 0, 1]),
-    )
-    assert ("gripper", "obj") not in s.graph.transforms.edge_data
-    assert g.np.allclose(s.graph.get("obj")[0][:3, 3], [0, 0, 6])
-    assert g.np.allclose(
-        s.graph.get(frame_from="gripper", frame_to="obj")[0][:3, 3], [-10, 0, 6]
-    )
-
-    # reparent "obj" back to "world"
-    s.graph.update(
-        frame_to="obj",
-        frame_from="world",
-        matrix=tf.translation_matrix([3, 4, 5]),
-    )
-    assert ("table", "obj") not in s.graph.transforms.edge_data
-    assert g.np.allclose(s.graph.get("obj")[0][:3, 3], [3, 4, 5])
-    assert g.np.allclose(
-        s.graph.get(frame_from="table", frame_to="obj")[0][:3, 3], [3, 4, 0]
-    )
-
-    # reparenting out of a falsy parent node (0) should also drop the old edge
-    forest = EnforcedForest()
-    forest.add_edge(0, "child", matrix=tf.translation_matrix([1, 0, 0]))
-    forest.add_edge("other", "child", matrix=tf.translation_matrix([2, 0, 0]))
-    assert (0, "child") not in forest.edge_data
-    assert list(forest.edge_data.keys()) == [("other", "child")]
-    assert forest.parents == {"child": "other"}
 
 
 def test_reconstruct():

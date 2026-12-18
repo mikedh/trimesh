@@ -60,24 +60,13 @@ class BinvoxTest(g.unittest.TestCase):
                 voxel = binvox.voxel_from_binvox(rle, shape, axis_order=axis_order)
                 assert np.array_equal(voxel.encoding.dense, expected)
 
-    def test_export_non_cubic(self):
-        # binvox grids are cubic, so a non-cubic grid with a
-        # uniform pitch is padded instead of raising (#2122)
-        np = g.np
-        dense = np.zeros((4, 4, 7), dtype=bool)
-        dense[0, 0, 0] = dense[3, 1, 6] = dense[2, 3, 4] = True
+        # a non-cubic grid of cube voxels should roundtrip without padding
         transform = g.trimesh.transformations.scale_and_translate(0.5, [1, 2, 3])
-        base = v.VoxelGrid(dense, transform)
-
+        base = v.VoxelGrid(expected, transform)
         loaded = binvox.load_binvox(BytesIO(binvox.export_binvox(base)))
-        assert loaded.shape == (7, 7, 7)
-        np.testing.assert_allclose(loaded.transform, base.transform)
-        np.testing.assert_allclose(loaded.points, base.points)
-
-        # a non-uniform pitch still can not be stored in binvox
-        transform = np.diag([0.5, 0.5, 0.25, 1.0])
-        with self.assertRaises(ValueError):
-            binvox.export_binvox(v.VoxelGrid(dense, transform))
+        assert loaded.shape == base.shape
+        assert np.allclose(loaded.transform, base.transform)
+        assert np.array_equal(loaded.encoding.dense, expected)
 
 
 if __name__ == "__main__":

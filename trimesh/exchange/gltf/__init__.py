@@ -1320,7 +1320,7 @@ def _append_point(points, name, tree, buffer_items):
     # this is just exporting everying as black
     tree["materials"].append(_default_material)
 
-    if len(np.shape(points.colors)) == 2:
+    if len(points.colors) == len(points.vertices):
         # colors may be returned as "c3f" or other RGBA
         color_type, color_data = vxlist[5]
         if "3" in color_type:
@@ -1669,7 +1669,8 @@ def _read_buffers(
                     ends = kwargs["vertices"][points]
                     split = (ends[1:-1:2] != ends[2::2]).any(axis=1).nonzero()[0]
                     kwargs["entities"] = [
-                        Line(points=i) for i in np.split(points, split * 2 + 2)
+                        Line(points=np.append(i[::2], i[-1]))
+                        for i in np.split(points, split * 2 + 2)
                     ]
 
                     # custom attributes starting with a `_`
@@ -1846,16 +1847,13 @@ def _read_buffers(
                 for i, p in enumerate(current):
                     face_materials += [i] * len(p["faces"])
                 uv = None
-                if any(p["visual"].uv is not None for p in current):
+                has_uv = [p["visual"].uv is not None for p in current]
+                if any(has_uv):
                     # primitives without UV get the same 0.5 placeholder
                     # as `visual.objects.concatenate`
-                    uv = np.vstack(
-                        [
-                            np.full((len(p["vertices"]), 2), 0.5)
-                            if p["visual"].uv is None
-                            else p["visual"].uv
-                            for p in current
-                        ]
+                    uv = np.full((len(v), 2), 0.5)
+                    uv[np.repeat(has_uv, [len(i) for i in v_seq])] = np.vstack(
+                        [p["visual"].uv for p in current if p["visual"].uv is not None]
                     )
                 merged["visual"] = visual.texture.TextureVisuals(
                     uv=uv,

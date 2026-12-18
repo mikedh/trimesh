@@ -71,9 +71,16 @@ def test_empty():
     p = g.trimesh.PointCloud(None)
     assert p.is_empty
     assert p.copy().is_empty
+    # an empty cloud has no colors and used to raise on export
+    assert p.export(file_type="xyz") == ""
+    assert b"element vertex 0" in p.export(file_type="ply")
 
     p.vertices = [[0, 1, 2]]
     assert not p.is_empty
+    # a cloud without colors should not export colors
+    glb = g.trimesh.util.wrap_as_stream(p.export(file_type="glb"))
+    (r,) = g.trimesh.load_scene(glb, file_type="glb").geometry.values()
+    assert r.colors.shape == p.colors.shape
 
 
 def test_vertex_only():
@@ -387,12 +394,3 @@ def test_radial_sort_any_normal():
         angle = g.np.arctan2(sort.dot(v), sort.dot(u))
         gaps = g.np.diff(g.np.append(angle, angle[0])) % (2 * g.np.pi)
         assert g.np.isclose(gaps.sum(), 2 * g.np.pi), normal
-
-
-def test_empty_export():
-    # an empty cloud has no colors: PLY and XYZ export
-    # used to raise on the mismatched color shape
-    cloud = g.trimesh.PointCloud(g.np.zeros((0, 3)))
-    assert cloud.export(file_type="xyz") == ""
-    export = cloud.export(file_type="ply")
-    assert b"element vertex 0" in export

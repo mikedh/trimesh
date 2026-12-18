@@ -7,11 +7,10 @@ Store visual materials as objects.
 
 import abc
 import copy
-import struct
 
 import numpy as np
 
-from .. import caching, exceptions, util
+from .. import exceptions, util
 from ..constants import tol
 from ..typed import Integer, NDArray
 from . import color
@@ -641,7 +640,7 @@ class PBRMaterial(Material):
 
     def copy(self):
         # doing a straight deepcopy fails due to PIL images
-        # An omitted doubleSided would fall back to False in the constructor.
+        # an omitted doubleSided would fall back to False in the constructor
         kwargs = {"doubleSided": None}
         # collect stored values as kwargs
         for k, v in self._data.items():
@@ -721,43 +720,14 @@ class PBRMaterial(Material):
         hash : int
           Hash of image and parameters
         """
-        fields = set()
-        for key in self._data:
-            value = self._data[key]
-            if value is None:
-                continue
-            # Color setters already normalize the array dtype for each slot.
-            if key in ("baseColorFactor", "emissiveFactor"):
-                value = value.tobytes()
-            elif isinstance(value, float):
-                value = struct.pack("=d", value)
-            elif isinstance(value, np.ndarray):
-                value = (value.dtype, value.shape, value.tobytes())
-            elif hasattr(value, "mode"):
-                value = _texture_signature(value)
-            fields.add((key, value))
-        # Include the slot name but ignore the order in which fields were set.
-        return hash(frozenset(fields))
-
-
-def _texture_signature(image):
-    digest = hash if caching.hash_fast is caching.hash_fallback else caching.hash_fast
-    pixels = digest(image.tobytes())
-    # Indexed pixels and color-key transparency need metadata outside the buffer.
-    transparency = image.info.get("transparency")
-    palette = None
-    if image.mode in ("P", "PA"):
-        palette = image.im.getpalette("RGBA", "RGBA")
-        # Pillow can apply transparency in place on conversion. Ignore only the
-        # alpha channels overridden by the key or the table stored separately.
-        if isinstance(transparency, int):
-            alpha = 4 * transparency + 3
-            palette = palette[:alpha] + palette[alpha + 1 :]
-        elif isinstance(transparency, bytes):
-            data = bytearray(palette)
-            del data[3 : 4 * len(transparency) : 4]
-            palette = bytes(data)
-    return (image.mode, image.size, pixels, palette, transparency)
+        # include the key so one value in two properties is different
+        return hash(
+            tuple(
+                (k, np.asanyarray(v).tobytes())
+                for k, v in self._data.items()
+                if v is not None
+            )
+        )
 
 
 def empty_material(color: NDArray[np.uint8] | None = None) -> SimpleMaterial:

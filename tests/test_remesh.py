@@ -209,67 +209,33 @@ class SubDivideTest(g.unittest.TestCase):
             bottom_vrts[:, 1].mean(), sub_bottom_vrts[:, 1].mean(), atol=1e-5
         )
 
-    def test_loop_bound_interior_edge(self):
-        # a quad split along an interior diagonal connects two boundary vertices
-        # with an interior edge; boundary even rules must use only boundary edges
-        verts = g.np.array(
-            [
-                [0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [1.0, 1.0, 0.0],
-                [0.0, 1.0, 0.0],
-            ]
-        )
-        faces = g.np.array([[0, 1, 2], [0, 2, 3]])
-        offset = g.np.array([10.0, 20.0, 30.0])
+        # boundary vertices only weight neighbors along boundary edges
+        # so subdividing should commute with any affine transform
+        affine = g.np.array([[2.0, 1, 0, 10], [0, 3, 1, 20], [1, 0, 1, 30], [0, 0, 0, 1]])
+        square = g.np.array([[0.0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]])
+        tube = g.trimesh.creation.cylinder(radius=1, height=2, sections=8)
+        tube.update_faces(g.np.abs(tube.face_normals[:, 2]) < 0.5)
+        tube.remove_unreferenced_vertices()
+        # a bowtie has a vertex on two boundary loops
+        bowtie = g.np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]])
+        diagonals = g.np.array([[[0, 1, 2], [0, 2, 3]], [[0, 1, 3], [1, 2, 3]]])
+        cases = [(square, f) for f in diagonals]
+        cases += [
+            (tube.vertices, tube.faces),
+            (bowtie, g.np.array([[0, 1, 2], [0, 3, 4]])),
+        ]
+        for vertices, faces in cases:
+            sub, _ = g.trimesh.remesh.subdivide_loop(vertices, faces)
+            moved, _ = g.trimesh.remesh.subdivide_loop(
+                g.trimesh.transform_points(vertices, affine), faces
+            )
+            assert g.np.allclose(moved, g.trimesh.transform_points(sub, affine))
 
-        v0, _ = g.trimesh.remesh.subdivide_loop(verts, faces, iterations=1)
-        v1, _ = g.trimesh.remesh.subdivide_loop(verts + offset, faces, iterations=1)
-
-        expected_even = g.np.array(
-            [
-                [0.125, 0.125, 0.0],
-                [0.875, 0.125, 0.0],
-                [0.875, 0.875, 0.0],
-                [0.125, 0.875, 0.0],
-            ]
-        )
-        assert g.np.allclose(v0[:4], expected_even)
-        assert g.np.allclose(v1 - offset, v0)
-
-        # open cylinder translated off origin: every rim vertex connects across
-        # the side wall via interior edges to the opposite rim
-        cyl = g.trimesh.creation.cylinder(radius=1.0, height=2.0, sections=8)
-        side = g.np.abs(cyl.face_normals[:, 2]) < 0.5
-        tube = g.trimesh.Trimesh(vertices=cyl.vertices, faces=cyl.faces[side])
-        tube_shifted = tube.copy()
-        tube_shifted.apply_translation(offset)
-
-        sub = tube.subdivide_loop(iterations=2)
-        sub_shifted = tube_shifted.subdivide_loop(iterations=2)
-        assert g.np.allclose(sub_shifted.vertices - offset, sub.vertices)
-        assert (sub_shifted.bounds[0] >= tube_shifted.bounds[0] - 1e-12).all()
-        assert (sub_shifted.bounds[1] <= tube_shifted.bounds[1] + 1e-12).all()
-        assert g.np.isclose(sub_shifted.bounds[0, 2], tube_shifted.bounds[0, 2])
-        assert g.np.isclose(sub_shifted.bounds[1, 2], tube_shifted.bounds[1, 2])
-
-        # bowtie vertex shared by two boundary loops (4 incident boundary edges)
-        bowtie_v = g.np.array(
-            [
-                [10.0, 10.0, 0.0],
-                [11.0, 10.0, 0.0],
-                [10.0, 11.0, 0.0],
-                [9.0, 10.0, 0.0],
-                [10.0, 9.0, 0.0],
-            ]
-        )
-        bowtie_f = g.np.array([[0, 1, 2], [0, 3, 4]])
-        bv, _ = g.trimesh.remesh.subdivide_loop(bowtie_v, bowtie_f, iterations=1)
-        assert g.np.allclose(bv[0], bowtie_v[0])
-        bv_shifted, _ = g.trimesh.remesh.subdivide_loop(
-            bowtie_v + offset, bowtie_f, iterations=1
-        )
-        assert g.np.allclose(bv_shifted - offset, bv)
+        # every corner of the square is on the boundary for either diagonal
+        neighbors = g.np.roll(square, 1, axis=0) + g.np.roll(square, -1, axis=0)
+        for faces in diagonals:
+            sub, _ = g.trimesh.remesh.subdivide_loop(square, faces)
+            assert g.np.allclose(sub[:4], 0.75 * square + neighbors / 8)
 
     def test_uv(self):
         # get a mesh with texture

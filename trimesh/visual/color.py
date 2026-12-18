@@ -542,7 +542,7 @@ class VertexColor(Visuals):
     @vertex_colors.setter
     def vertex_colors(self, data):
         if data is None:
-            self._colors = caching.tracked_array(None)
+            self._colors = caching.tracked_array(np.zeros((0, 4), dtype=np.uint8))
         else:
             # tile single color into color array
             data = np.asanyarray(data)

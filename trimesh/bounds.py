@@ -169,8 +169,7 @@ def oriented_bounds(obj, angle_digits=1, ordered=True, normal=None, coplanar_tol
             np.vstack((points_demeaned, np.zeros((2, 3)))), full_matrices=False
         )
         # flip the normal if needed so `vh` is a rotation not a reflection
-        if np.linalg.det(vh) < 0.0:
-            vh[2] *= -1.0
+        vh[2] *= np.sign(np.linalg.det(vh))
         points_2d = np.matmul(points_demeaned, vh.T)
         if np.any(np.abs(points_2d[:, 2]) > coplanar_tol):
             raise ValueError("Points must be coplanar")
