@@ -1364,7 +1364,8 @@ def comment_strip(text: str, starts_with: str = "#", new_line: str = "\n") -> st
         lead = split[0]
 
     # take each comment up until the newline
-    removed = [i.split(new_line, 1) for i in split]
+    # the first chunk is the leading string, not a comment
+    removed = [i.split(new_line, 1) for i in split[1:]]
     # add the leading string back on
     result = (
         lead

@@ -62,6 +62,15 @@ class OFFTests(g.unittest.TestCase):
         )
         assert ok.faces.shape == (1, 3)
 
+    def test_inline_comment(self):
+        # a comment after a vertex used to repeat the lines before it
+        mesh = g.trimesh.load(
+            g.io.BytesIO(b"OFF\n3 1 0\n0 0 0 # a\n1 0 0\n0 1 0\n3 0 1 2\n"),
+            file_type="off",
+        )
+        assert mesh.vertices.shape == (3, 3)
+        assert mesh.faces.shape == (1, 3)
+
 
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
