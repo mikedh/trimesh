@@ -898,7 +898,7 @@ def _append_mesh(
         hasattr(mesh.visual, "vertex_attributes")
         and "color" in mesh.visual.vertex_attributes
     ):
-        vertex_colors = mesh.visual.vertex_attributes["color"]
+        vertex_colors = mesh.visual.vertex_attributes["color"].copy()
     else:
         vertex_colors = None
 
@@ -914,7 +914,7 @@ def _append_mesh(
                     "type": "VEC4",
                     "byteOffset": 0,
                 },
-                data=vertex_colors.astype(uint8),
+                data=visual.color.to_rgba(vertex_colors),
                 claimed=claimed,
             )
 
