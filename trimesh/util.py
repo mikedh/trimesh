@@ -7,6 +7,7 @@ import base64
 import collections
 import json
 import logging
+import os
 import random
 import shutil
 import time
@@ -104,10 +105,14 @@ def random_generator(seed: Seed = None) -> np.random.Generator:
     return np.random.default_rng(seed)
 
 
+# whether each module name looked up by `has_module` is installed
+_HAS_MODULE = {}
+
+
 def has_module(name: str) -> bool:
     """
     Check to see if a module is installed by name without
-    actually importing the module.
+    actually importing the module, remembering the answer.
 
     Parameters
     ------------
@@ -119,9 +124,15 @@ def has_module(name: str) -> bool:
     installed : bool
       True if module is installed
     """
-    from importlib.util import find_spec
+    try:
+        return _HAS_MODULE[name]
+    except KeyError:
+        from importlib.util import find_spec
 
-    return find_spec(name) is not None
+        # cache misses too: a miss scans every entry of `sys.path`
+        installed = find_spec(name) is not None
+        _HAS_MODULE[name] = installed
+        return installed
 
 
 def unitize(
@@ -861,7 +872,7 @@ def attach_to_log(
     level: Integer = logging.DEBUG,
     handler: logging.Handler | None = None,
     loggers: MutableSet[logging.Logger] | None = None,
-    colors: bool = True,
+    colors: bool | None = None,
     capture_warnings: bool = True,
     blacklist: Iterable[str] | None = None,
     only_parent: bool = True,
@@ -877,8 +888,9 @@ def attach_to_log(
       Handler to attach
     loggers : None or (n,) logging.Logger
       If None, will try to attach to all available
-    colors : bool
-      If True try to use colorlog formatter
+    colors : None or bool
+      Color level names with ANSI codes: None detects a terminal
+      from the handler's stream, `TERM` and `NO_COLOR`.
     blacklist : (n,) str
       Names of loggers NOT to attach to
     only_parent
@@ -904,36 +916,36 @@ def attach_to_log(
     # make sure we log warnings from the warnings module
     logging.captureWarnings(capture_warnings)
 
+    # if no handler was passed use a StreamHandler
+    if handler is None:
+        handler = logging.StreamHandler()
+
     # create a basic formatter
     formatter = logging.Formatter(
         "[%(asctime)s] %(levelname)-7s (%(filename)s:%(lineno)3s) %(message)s",
         "%Y-%m-%d %H:%M:%S",
     )
+    if colors is None:
+        # color a terminal unless it is "dumb" or the user opted out via NO_COLOR
+        colors = (
+            getattr(getattr(handler, "stream", None), "isatty", bool)()
+            and os.environ.get("TERM") != "dumb"
+            and "NO_COLOR" not in os.environ
+        )
     if colors:
-        try:
-            from colorlog import ColoredFormatter
 
-            formatter = ColoredFormatter(
-                (
-                    "%(log_color)s%(levelname)-8s%(reset)s "
-                    + "%(filename)17s:%(lineno)-4s  %(blue)4s%(message)s"
-                ),
-                datefmt=None,
-                reset=True,
-                log_colors={
-                    "DEBUG": "cyan",
-                    "INFO": "green",
-                    "WARNING": "yellow",
-                    "ERROR": "red",
-                    "CRITICAL": "red",
-                },
-            )
-        except ImportError:
-            pass
+        class ColorFormatter(logging.Formatter):
+            # ANSI foreground by `levelno // 10`: NOTSET plain, DEBUG cyan,
+            # INFO green, WARNING yellow, ERROR and CRITICAL red
+            ansi = (0, 36, 32, 33, 31, 31)
 
-    # if no handler was passed use a StreamHandler
-    if handler is None:
-        handler = logging.StreamHandler()
+            def format(self, record: logging.LogRecord) -> str:
+                code = self.ansi[min(record.levelno // 10, 5)]
+                return (
+                    f"\033[{code}m{record.levelname:<8}\033[0m {super().format(record)}"
+                )
+
+        formatter = ColorFormatter("%(filename)17s:%(lineno)-4s  %(message)s")
 
     # add the formatters and set the level
     handler.setFormatter(formatter)
@@ -1889,11 +1901,10 @@ def bounds_tree(bounds: ArrayLike) -> Any:
 
     Returns
     ---------
-    tree : Rtree
-      Tree containing bounds by index
+    tree : trimkit.Boxes or rtree.index.Index
+      Tree containing bounds by index, queried with
+      `tree.intersection((minx, miny, maxx, maxy))`
     """
-    import rtree
-
     # make sure we've copied bounds
     bounds = np.array(bounds, dtype=np.float64, copy=True)
     if len(bounds.shape) == 3:
@@ -1910,6 +1921,15 @@ def bounds_tree(bounds: ArrayLike) -> Any:
     if (dimension % 2) != 0:
         raise ValueError("Bounds must be (n,dimension*2)!")
     dimension = int(dimension / 2)
+
+    if has_module("trimkit"):
+        from trimkit import Boxes
+
+        # (min..., max...) rows are (2, dimension) corners in memory
+        return Boxes(bounds.reshape((len(bounds), 2, dimension)))
+
+    # rtree fallback: delete with its deprecation
+    import rtree
 
     properties = rtree.index.Property(dimension=dimension)
     # stream load was verified working on import above
@@ -2144,10 +2164,11 @@ def split_extension(file_name: str, special: Iterable[str] | None = None) -> str
 
     if special is None:
         special = ["tar.bz2", "tar.gz"]
-    if file_name.endswith(tuple(special)):
-        for end in special:
-            if file_name.endswith(end):
-                return end
+    lower = file_name.lower()
+    for end in special:
+        end_lower = end.lower()
+        if lower.endswith(f".{end_lower}") or lower == end_lower:
+            return end
     return file_name.split(".")[-1]
 
 

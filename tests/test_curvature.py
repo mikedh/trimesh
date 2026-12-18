@@ -46,7 +46,8 @@ class CurvatureTest(g.unittest.TestCase):
 @g.pytest.mark.parametrize("batch", [False, True])
 def test_mean_curvature_box(batch, monkeypatch):
     mesh = g.trimesh.creation.box()
-    if not batch:
+    # `trimkit.Boxes` only has the batch query
+    if not batch and hasattr(mesh.face_adjacency_tree, "intersection_v"):
 
         def no_batch(*args, **kwargs):
             raise NotImplementedError

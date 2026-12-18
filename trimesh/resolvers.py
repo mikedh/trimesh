@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TypeAlias
 
 # URL parsing for remote resources via WebResolver
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from . import caching, util
 from .typed import Floating, HttpSessionLike, Mapping
@@ -369,7 +369,8 @@ class WebResolver(Resolver):
           directory where mesh was stored.
         session : HttpSessionLike or None
           Optional HTTP session used for fetches. Accepts
-          `httpx.Client` or `requests.Session`.
+          `urllib.request.build_opener()`, `httpx.Client`
+          or `requests.Session`.
         timeout : Floating
           Per-request timeout in seconds.
         """
@@ -383,40 +384,21 @@ class WebResolver(Resolver):
             raise ValueError(f"scheme {parsed.scheme!r} not in ('http', 'https')")
 
         if session is None:
-            # an explicit session will be required in a future release
+            # implicit session fallback: delete with its deprecation
             import warnings
+            from urllib.request import build_opener  # noqa: TID251
 
             warnings.warn(
-                "`WebResolver` without a `session` is deprecated "
-                + "and will require one in a future release. "
-                + "pass an `httpx.Client` or `requests.Session`.",
+                "`WebResolver` without a `session` DEPRECATED FOR REMOVAL "
+                + "MAY 2028: pass `urllib.request.build_opener()`, "
+                + "an `httpx.Client` or a `requests.Session`.",
                 category=DeprecationWarning,
                 stacklevel=2,
             )
+            session = build_opener()
 
         self.session = session
         self.timeout = timeout
-
-        # per-library request kwargs: httpx and requests disagree on
-        # the redirect kwarg name — this is also where any future
-        # library-specific options should live
-        library = "httpx" if session is None else type(session).__module__.split(".")[0]
-        if library == "httpx":
-            # also the bare httpx module fallback when no session was passed
-            self.request_kwargs = {"follow_redirects": True, "timeout": timeout}
-        elif library == "requests":
-            self.request_kwargs = {"allow_redirects": True, "timeout": timeout}
-        elif library == "aiohttp":
-            # an aiohttp session can only be constructed inside a running
-            # event loop and its connector binds to that loop, so a
-            # synchronous fetch can never legally drive one
-            raise ValueError(
-                "`aiohttp` sessions are async-only and bound to their creation "
-                + "loop: pass an `httpx.Client` or `requests.Session` instead"
-            )
-        else:
-            # a duck-typed session gets `get(url)` with no assumed kwargs
-            self.request_kwargs = {}
 
         # we want a base url
         split = [i for i in parsed.path.split("/") if len(i) > 0]
@@ -461,26 +443,8 @@ class WebResolver(Resolver):
         name : str
           Asset name, i.e. 'quadknot.obj.mtl'
         """
-        import httpx
-
-        # remove leading and trailing whitespace
-        name = name.strip()
-
-        # the caller's session or the bare httpx module, both expose `.get`
-        client = self.session or httpx
-        response = client.get(self.base_url + name, **self.request_kwargs)
-
-        if response.status_code >= 300:
-            # try to strip off filesystem crap
-            if name.startswith("./"):
-                name = name[2:]
-            response = client.get(self.base_url + name, **self.request_kwargs)
-
-        # now raise if we don't have
-        response.raise_for_status()
-
-        # return the bytes of the response
-        return response.content
+        # strip whitespace and the filesystem crap a URL path can't use
+        return self.fetch(self.base_url + name.strip().removeprefix("./"))
 
     def get_base(self) -> bytes:
         """
@@ -493,12 +457,49 @@ class WebResolver(Resolver):
         content
           The value at `self.url`
         """
-        import httpx
+        return self.fetch(self.url)
 
-        # just fetch the url we were created with
-        response = (self.session or httpx).get(self.url, **self.request_kwargs)
-        response.raise_for_status()
-        return response.content
+    def fetch(self, url: str) -> bytes:
+        """
+        Fetch a full URL through the session, raising the
+        session's own error for any unsuccessful response.
+
+        Parameters
+        -------------
+        url
+          Full URL to fetch, i.e. `https://stuff.com/hi.glb`
+
+        Returns
+        --------
+        content
+          The bytes of the response body.
+        """
+        library = type(self.session).__module__.split(".")[0]
+        if library == "aiohttp":
+            # an aiohttp session can only be constructed inside a running
+            # event loop and its connector binds to that loop, so a
+            # synchronous fetch can never legally drive one
+            raise ValueError(
+                "`aiohttp` sessions are async-only and bound to their creation "
+                + "loop: pass `urllib.request.build_opener()`, an `httpx.Client` "
+                + "or a `requests.Session` instead"
+            )
+        if hasattr(self.session, "get"):
+            # httpx and requests disagree on the redirect kwarg name
+            # and a duck-typed session gets `get(url)` with no assumed kwargs
+            kwargs = {
+                "httpx": {"follow_redirects": True, "timeout": self.timeout},
+                "requests": {"allow_redirects": True, "timeout": self.timeout},
+            }.get(library, {})
+            response = self.session.get(url, **kwargs)
+            response.raise_for_status()
+            return response.content
+        # `urllib.request.OpenerDirector` follows redirects and raises
+        # `urllib.error.HTTPError` on its own but unlike httpx and requests
+        # doesn't percent-encode names like `fuze uv.jpg` itself
+        safe = ":/?#[]@!$&'()*+,;=%~"
+        with self.session.open(quote(url, safe=safe), timeout=self.timeout) as response:
+            return response.read()
 
     def namespaced(self, namespace: str) -> "WebResolver":
         """
@@ -555,7 +556,8 @@ class GithubResolver(Resolver):
           A path if you want to save results locally.
         session : HttpSessionLike or None
           Optional HTTP session used for fetches. Accepts
-          `httpx.Client` or `requests.Session`.
+          `urllib.request.build_opener()`, `httpx.Client`
+          or `requests.Session`.
         timeout : Floating
           Per-request timeout in seconds.
         """

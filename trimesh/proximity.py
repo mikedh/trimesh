@@ -71,16 +71,23 @@ def nearby_faces(mesh, points: ArrayLike):
         query = points[start : start + chunk]
         # the nearest vertex bounds the distance to the surface
         distance = kdtree.query(query)[0].reshape((-1, 1)) + tol.merge
-        try:
-            # use the batch API added in 1.4.0 and fixed to actually work in 1.4.1
-            ids, counts = rtree.intersection_v(query - distance, query + distance)
-            hits = np.array_split(ids, np.cumsum(counts)[:-1])
-        except BaseException:
-            # fall back to a list comprehension
-            hits = [
-                list(rtree.intersection(b))
-                for b in np.hstack((query - distance, query + distance))
-            ]
+        if util.has_module("trimkit"):
+            # one batch query answers [point, face] rows sorted by point
+            pairs = rtree.intersection(np.hstack((query - distance, query + distance)))
+            counts = np.bincount(pairs[:, 0], minlength=len(query))
+            hits = np.array_split(pairs[:, 1], np.cumsum(counts)[:-1])
+        else:
+            # rtree fallback: delete with its deprecation
+            try:
+                # use the batch API added in 1.4.0 and fixed to actually work in 1.4.1
+                ids, counts = rtree.intersection_v(query - distance, query + distance)
+                hits = np.array_split(ids, np.cumsum(counts)[:-1])
+            except BaseException:
+                # fall back to a list comprehension
+                hits = [
+                    list(rtree.intersection(b))
+                    for b in np.hstack((query - distance, query + distance))
+                ]
         total += sum(map(len, hits))
         if total * 400 > _MEMORY_LIMIT:
             raise MemoryError(f"{total} candidate faces exceeds `_MEMORY_LIMIT`")

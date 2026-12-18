@@ -1,4 +1,8 @@
+import warnings
+
 import numpy as np
+
+from . import util
 
 
 def convex_decomposition(mesh, **kwargs) -> list[dict]:
@@ -20,6 +24,11 @@ def convex_decomposition(mesh, **kwargs) -> list[dict]:
     minEdgeLength                     2
     findBestPlane                     False
 
+    With `trimkit` installed `maxConvexHulls`, `resolution`,
+    `minimumVolumePercentErrorAllowed` and `maxNumVerticesPerCH`
+    are passed to `trimkit.decompose` and the others are ignored
+    with a warning.
+
     Parameters
     ----------
     mesh : trimesh.Trimesh
@@ -32,6 +41,27 @@ def convex_decomposition(mesh, **kwargs) -> list[dict]:
       List of **kwargs for Trimeshes that are nearly
       convex and approximate the original.
     """
+    if util.has_module("trimkit"):
+        from trimkit import decompose
+
+        # the VHACD names documented above as trimkit names them
+        names = {
+            "maxConvexHulls": "maximum_hulls",
+            "resolution": "resolution",
+            "minimumVolumePercentErrorAllowed": "maximum_error",
+            "maxNumVerticesPerCH": "maximum_vertices",
+        }
+        ignored = sorted(kwargs.keys() - names.keys())
+        if len(ignored) > 0:
+            warnings.warn(f"`trimkit.decompose` ignores {ignored}", stacklevel=3)
+        hulls = decompose(
+            mesh.vertices.view(np.ndarray),
+            mesh.faces.view(np.ndarray),
+            **{names[key]: value for key, value in kwargs.items() if key in names},
+        )
+        return [{"vertices": v, "faces": f} for v, f in hulls]
+
+    # vhacdx fallback: delete with its deprecation
     from vhacdx import compute_vhacd
 
     # the faces are triangulated in a (len(face), ...vertex-index)
