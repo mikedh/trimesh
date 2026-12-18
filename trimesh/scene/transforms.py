@@ -594,7 +594,11 @@ class EnforcedForest:
         self._hash = None
 
         # topology has changed so clear cache
-        if (u, v) not in self.edge_data:
+        if v in self.parents and self.parents[v] != u:
+            # remove stale edge from previous parent to maintain forest invariant
+            self.edge_data.pop((self.parents[v], v), None)
+            self._cache = {}
+        elif (u, v) not in self.edge_data:
             self._cache = {}
         else:
             # check to see if matrix and geometry are identical
