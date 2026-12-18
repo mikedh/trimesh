@@ -362,6 +362,7 @@ def export_ply(
         vertex_color = (
             hasattr(mesh, "visual")
             and mesh.visual.kind == "vertex"
+            and mesh.visual.vertex_colors.ndim == 2
             and len(mesh.visual.vertex_colors) == len(mesh.vertices)
         )
         if vertex_color:

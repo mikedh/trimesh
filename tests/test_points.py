@@ -387,3 +387,12 @@ def test_radial_sort_any_normal():
         angle = g.np.arctan2(sort.dot(v), sort.dot(u))
         gaps = g.np.diff(g.np.append(angle, angle[0])) % (2 * g.np.pi)
         assert g.np.isclose(gaps.sum(), 2 * g.np.pi), normal
+
+
+def test_empty_export():
+    # an empty cloud has no colors: PLY and XYZ export
+    # used to raise on the mismatched color shape
+    cloud = g.trimesh.PointCloud(g.np.zeros((0, 3)))
+    assert cloud.export(file_type="xyz") == ""
+    export = cloud.export(file_type="ply")
+    assert b"element vertex 0" in export
