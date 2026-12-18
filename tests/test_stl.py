@@ -95,6 +95,21 @@ class STLTests(g.unittest.TestCase):
             == "solid solid_A"
         )
 
+    def test_ascii_solid_name_with_vertex(self):
+        # a solid name may contain the word "vertex"
+        blob = b"""solid vertex_part
+facet normal 0 0 1
+outer loop
+vertex 0 0 0
+vertex 1 0 0
+vertex 0 1 0
+endloop
+endfacet
+endsolid vertex_part
+"""
+        mesh = g.trimesh.load(g.io_wrap(blob), file_type="stl")
+        assert len(mesh.faces) == 1
+
     def test_empty(self):
         # demo files to check
         empty_files = ["stl_empty_ascii.stl", "stl_empty_bin.stl"]
