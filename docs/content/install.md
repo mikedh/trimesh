@@ -1,4 +1,4 @@
-Installation
+'Installation
 =====================
 
 The only thing required to install `trimesh` is
@@ -60,30 +60,33 @@ Trimesh has a lot of soft-required upstream packages, and we try to make sure th
 | `lxml` | Parse XML documents. We use this over the built-in ones as it was slightly faster, and there was a format implemented which was extremely annoying to handle without the ability to get parent nodes (which `lxml` has but built-in XML doesn't). | Standard library's XML | `easy` |
 | `networkx` | Pure Python graph library that's reasonably fast and has a nice API. `scipy.sparse.csgraph` is way faster in most cases but is hard to understand and doesn't implement as many algorithms. | `graph-tool`, `scipy.sparse.csgraph` | `easy` |
 | `shapely` | Bindings to `GEOS` for 2D spatial stuff: "set-theoretic analysis and manipulation of planar features" which lets you offset, union, and query polygons. | `clipper` | `easy` | 
-| `rtree` | Query ND rectangles with a spatial tree for a "broad phase" intersection. Used in polygon generation ("given N closed curves which curve contains the other curve?") and mesh proximity queries where `trimkit` is not installed. | `trimkit` | `easy` |
 |`sympy`| Evaluate symbolic algebra | | `recommend`|
 |`xxhash`| Quickly hash arrays, used for our cache checking | | `easy`|
 |`charset-normalizer`| When we fail to decode text as UTF-8 we then check with charset-normalizer which guesses an encoding,  letting us load files even with weird encodings. | | `easy`|
 |`pillow`| Reading raster images for textures and render polygons into raster images. | | `easy`|
-|`svg.path`| Parsing SVG path strings. | | `easy`|
 |`jsonschema`| Validating our exports for formats like GLTF. | | `easy`|
 |`pycollada`| Parse `dae` files. | | `easy`|
 |`pyglet<2`| OpenGL bindings for our simple debug viewer. | | `recommend`|
-|`xatlas`| Unwrap meshes to generate UV coordinates quickly and well. | | `test_more`|
-|`DracoPy`| Load and export `KHR_draco_mesh_compression` in GLTF. | `zstandard.compress(scene.export(file_type='glb'), 22)` | `test_more`|
-|`python-fcl`| Do collision queries between meshes | | `recommend`|
-|`fast-simplification`| Implements quadric edge collapse simplification | | `recommend`|
-|`scikit-image`| Used in voxel ops | | `recommend`|
-|`mapbox-earcut`| Triangulate 2D polygons | `triangle` which has an unusual license | `easy`|
 |`ruff`| A static code analyzer and formatter that replaces `flake8` and `black`. | `flake8` | `test`|
 |`pytest`| A test runner. | | `test`|
 |`pytest-cov`| A plugin to calculate test coverage. | | `test`|
 |`pyinstrument`| A sampling based profiler for performance tweaking. | | `test`|
-|`vhacdx`| A binding for VHACD which provides convex decompositions | | `easy`|
-|`embreex`| Bindings to Intel's Embree engine for fast ray/mesh intersection queries. | | `easy`|
 |`manifold3d`| A binding for the Manifold mesh boolean engine | | `recommend`|
 |`cascadio`| A binding for OpenCASCADE enabling `.STEP`/`.IGES` loading | | `recommend`|
 |`trimkit`| One compiled package for ray queries, collision, spatial trees, triangulation, simplification, convex decomposition, marching cubes, SVG path data and glTF draco and meshopt compression, preferred wherever it is installed and installed by `easy` on Python 3.15 and newer. | `embreex`, `python-fcl`, `rtree`, `mapbox-earcut`, `fast-simplification`, `vhacdx`, `scikit-image` | `easy`|
+| `rtree`\* | Query ND rectangles with a spatial tree for a "broad phase" intersection. Used in polygon generation ("given N closed curves which curve contains the other curve?") and mesh proximity queries where `trimkit` is not installed. | `trimkit` | `easy` |
+|`svg.path`\*| Parsing SVG path strings. | | `easy`|
+|`DracoPy`\*| Load and export `KHR_draco_mesh_compression` in GLTF. | `zstandard.compress(scene.export(file_type='glb'), 22)` | `test_more`|
+|`python-fcl`\*| Do collision queries between meshes | | `recommend`|
+|`fast-simplification`\*| Implements quadric edge collapse simplification | | `recommend`|
+|`scikit-image`\*| Used in voxel ops | | `recommend`|
+|`mapbox-earcut`\*| Triangulate 2D polygons | `triangle` which has an unusual license | `easy`|
+|`vhacdx`\*| A binding for VHACD which provides convex decompositions | | `easy`|
+|`embreex`\*| Bindings to Intel's Embree engine for fast ray/mesh intersection queries. | | `easy`|
+|`xatlas`\*| Unwrap meshes to generate UV coordinates quickly and well. | | `test_more`|
+
+\* Subsumed by `trimkit` which repackages a number of stable C/C++ header file algorithms into one package. The `easy` extra installs this on Python 3.15 and newer by default.
+
 
 ## Adding A Dependency
 
