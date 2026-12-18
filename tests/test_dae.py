@@ -98,6 +98,25 @@ class DAETest(g.unittest.TestCase):
         # test fallback to default roughness
         assert m.visual.material.roughnessFactor == 1.0
 
+    def test_export_zero_roughness(self):
+        """
+        A PBR material with zero roughness should export
+        """
+        if collada is None:
+            g.log.error("no pycollada to test!")
+            return
+
+        m = g.trimesh.creation.box()
+        m.visual = g.trimesh.visual.TextureVisuals(
+            material=g.trimesh.visual.material.PBRMaterial(roughnessFactor=0.0)
+        )
+        r = g.trimesh.load(
+            file_obj=g.trimesh.util.wrap_as_stream(m.export(file_type="dae")),
+            file_type="dae",
+        )
+        loaded = next(iter(r.geometry.values())).visual.material
+        assert 0.0 <= loaded.roughnessFactor < 0.01
+
     def test_export_unique_ids(self):
         """
         Exporting multiple meshes should produce document-unique ids
