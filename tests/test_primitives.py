@@ -442,5 +442,20 @@ def test_capsule_sections():
     assert g.np.allclose(moved.vertices - unmoved.vertices, [1.0, 2.0, 3.0])
 
 
+def test_moment_inertia_density():
+    # the analytic inertia should scale with an overridden density
+    # the same way the mass and the tessellated inertia do
+    cylinder = Cylinder(radius=0.5, height=3.0)
+    sphere = Sphere(radius=2.0)
+    cylinder.density = 2.5
+    sphere.density = 2.5
+    truth = g.trimesh.inertia.cylinder_inertia(
+        mass=2.5 * cylinder.volume, radius=0.5, height=3.0
+    )
+    assert g.np.allclose(cylinder.moment_inertia, truth)
+    truth = g.trimesh.inertia.sphere_inertia(mass=2.5 * sphere.volume, radius=2.0)
+    assert g.np.allclose(sphere.moment_inertia, truth)
+
+
 if __name__ == "__main__":
     test_extrude_midplane()
