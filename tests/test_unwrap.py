@@ -3,6 +3,8 @@ try:
 except BaseException:
     import generic as g
 
+from unittest import mock
+
 
 class UnwrapTest(g.unittest.TestCase):
     def test_image(self):
@@ -31,8 +33,16 @@ class UnwrapTest(g.unittest.TestCase):
         if not g.trimesh.interfaces.blender.exists:
             return
         m = g.get_mesh("rabbit.obj")
-        # TODO : verify this returns geometry!
-        _todo = g.trimesh.interfaces.blender.unwrap(m)
+        blender = g.trimesh.interfaces.blender
+        executable = blender._blender_executable
+        # Windows installs are in `Program Files` so run blender from a path
+        # with a space which has to be passed as a single argument
+        with g.TemporaryDirectory() as root:
+            spaced = g.os.path.join(root, "with space")
+            g.os.symlink(executable, spaced)
+            with mock.patch.object(blender, "_blender_executable", spaced):
+                # TODO : verify this returns geometry!
+                _todo = blender.unwrap(m)
 
 
 if __name__ == "__main__":

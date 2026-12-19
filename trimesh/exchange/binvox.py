@@ -16,11 +16,23 @@ import numpy as np
 
 from .. import util
 from ..base import Trimesh
-from ..typed import ShapeLike
+from ..typed import Any, ShapeLike
 from ..util import comment_strip, decode_text
 
-# find the executable for binvox in PATH
-binvox_encoder = util.which("binvox")
+# found when used by `__getattr__` rather than on import
+binvox_encoder: str | None
+
+
+def __getattr__(name: str) -> Any:
+    """
+    Search for `binvox` when `binvox_encoder` is used rather
+    than on import as searching `PATH` is slow on Windows.
+    """
+    if name == "binvox_encoder":
+        return util.which("binvox")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 Binvox = collections.namedtuple("Binvox", ["rle_data", "shape", "translate", "scale"])
 
 
@@ -440,7 +452,7 @@ class Binvoxer:
           executable called `binvox` on your `PATH`.
         """
         if binvox_path is None:
-            encoder = binvox_encoder
+            encoder = util.which("binvox")
         else:
             encoder = binvox_path
 
