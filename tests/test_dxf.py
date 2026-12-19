@@ -245,18 +245,60 @@ class DXFTest(g.unittest.TestCase):
         assert g.np.isclose(b.area, 54075.0, atol=1)
 
     def test_insert_transform(self):
-        # a block with a unit line inserted at (10, 0)
-        # with a 90 degree rotation and a scale of 2
-        tags = ["0", "SECTION", "2", "BLOCKS", "0", "BLOCK", "2", "seg"]
-        tags += ["0", "LINE", "10", "0", "20", "0", "11", "1", "21", "0"]
-        tags += ["0", "ENDBLK", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
-        tags += ["0", "INSERT", "2", "seg", "10", "10", "20", "0"]
-        tags += ["41", "2", "42", "2", "50", "90", "0", "ENDSEC", "0", "EOF"]
-        path = g.trimesh.load_path(
-            g.trimesh.util.wrap_as_stream("\n".join(tags)), file_type="dxf"
-        )
-        # DXF scales then rotates counterclockwise then translates
-        assert g.np.allclose(path.vertices, [[10, 0], [10, 2]])
+        template = "0 SECTION 2 BLOCKS {} 0 ENDSEC 0 SECTION 2 ENTITIES {} 0 ENDSEC 0 EOF"
+        # a unit line, and a line with a base point at its start
+        seg = "0 BLOCK 2 seg 0 LINE 10 0 20 0 11 1 21 0 0 ENDBLK "
+        base = "0 BLOCK 2 base 10 10 20 5 0 LINE 10 10 20 5 11 12 21 6 0 ENDBLK "
+        # an outer block defined before the inner one, both with base points
+        nest = "0 BLOCK 2 out 10 5 20 0 0 INSERT 2 in 10 7 20 3 41 2 42 2 50 90 0 ENDBLK "
+        nest += "0 BLOCK 2 in 10 1 20 1 0 LINE 10 1 20 1 11 2 21 1 0 ENDBLK "
+        # a block inserting the line twice, and two blocks inserting each other
+        two = seg + "0 BLOCK 2 two 0 INSERT 2 seg 0 INSERT 2 seg 20 1 0 ENDBLK "
+        loop = seg + "0 BLOCK 2 a 0 INSERT 2 seg 0 INSERT 2 b 0 ENDBLK "
+        loop += "0 BLOCK 2 b 0 INSERT 2 a 0 ENDBLK "
+        # forty blocks each inserting the next twice, ending in nothing we load
+        deep = "0 BLOCK 2 D{0} 0 INSERT 2 D{1} 0 INSERT 2 D{1} 20 1 0 ENDBLK "
+        deep = "".join(deep.format(i, i + 1) for i in range(40))
+        deep += "0 BLOCK 2 D40 0 POINT 10 0 20 0 0 ENDBLK "
+        # a 90 degree arc of radius 5 centered at (1, 0)
+        arc = "0 BLOCK 2 arc 0 ARC 10 1 20 0 40 5 50 0 51 90 0 ENDBLK "
+        h = 5 * g.np.sqrt(0.5)
+        # (blocks, entities, the ordered points of every loaded entity)
+        cases = [
+            # DXF scales then rotates counterclockwise then translates
+            (seg, "0 INSERT 2 seg 10 10 20 0 41 2 42 2 50 90", [[[10, 0], [10, 2]]]),
+            # the base point of a block lands on the insertion point
+            (base, "0 INSERT 2 base 10 30 20 40", [[[30, 40], [32, 41]]]),
+            (base, "0 INSERT 2 base 10 9 20 8 41 2 42 3 50 90", [[[9, 8], [6, 12]]]),
+            # nested inserts compose whatever order the blocks are defined in
+            (nest, "0 INSERT 2 out 10 100 20 0 50 90", [[[97, 2], [95, 2]]]),
+            # every insert is its own copy of the block
+            (two, "0 INSERT 2 two", [[[0, 0], [1, 0]], [[0, 1], [1, 1]]]),
+            # a cyclic reference is not followed
+            (loop, "0 INSERT 2 a", [[[0, 0], [1, 0]]]),
+            # 2^40 inserts of nothing only convert each block once
+            (deep, "0 INSERT 2 D0", []),
+            # an extrusion of (0, 0, -1) mirrors the insert and its position
+            (seg, "0 INSERT 2 seg 10 5 20 3 210 0 220 0 230 -1", [[[-5, 3], [-6, 3]]]),
+            # a mirror is a uniform scale so an arc is still three points
+            (arc, "0 INSERT 2 arc 41 -1 42 1", [[[-6, 0], [-1 - h, h], [-1, 5]]]),
+        ]
+        for blocks, entities, expected in cases:
+            text = "\n".join(template.format(blocks, entities).split())
+            path = g.trimesh.load_path(g.io_wrap(text), file_type="dxf")
+            points = [path.vertices[e.points] for e in path.entities]
+            assert len(points) == len(expected)
+            assert g.np.allclose(points, expected)
+
+        # a circle of radius 5 scaled by (2, 1) then rotated 90 degrees then moved
+        # to (3, 4) is an ellipse: undoing that puts every point back on the circle
+        circle = "0 BLOCK 2 c 0 CIRCLE 10 0 20 0 40 5 0 ENDBLK"
+        text = template.format(circle, "0 INSERT 2 c 10 3 20 4 41 2 42 1 50 90")
+        path = g.trimesh.load_path(g.io_wrap("\n".join(text.split())), file_type="dxf")
+        (ellipse,) = path.discrete
+        assert g.np.allclose(g.np.hypot((ellipse[:, 1] - 4) / 2, 3 - ellipse[:, 0]), 5)
+        assert path.is_closed
+        assert g.np.isclose(path.area, g.np.pi * 10 * 5, rtol=2e-3)
 
     def test_extrusion_mirror(self):
         # an extrusion of (0, 0, -1) maps OCS x to -WCS x
@@ -267,17 +309,22 @@ class DXFTest(g.unittest.TestCase):
         tags += z + ["0", "LWPOLYLINE", "90", "2", "70", "0"]
         tags += ["10", "0", "20", "0", "42", "1", "10", "-10", "20", "0"]
         tags += z + ["0", "TEXT", "10", "-50", "20", "0", "40", "1", "1", "hi"]
-        tags += z + ["0", "ENDSEC", "0", "EOF"]
+        tags += z + ["0", "POLYLINE", "66", "1", "70", "0"]
+        tags += z + ["0", "VERTEX", "10", "0", "20", "0", "42", "1"]
+        tags += ["0", "VERTEX", "10", "-10", "20", "0"]
+        tags += ["0", "SEQEND", "0", "ENDSEC", "0", "EOF"]
         path = g.trimesh.load_path(
             g.trimesh.util.wrap_as_stream("\n".join(tags)), file_type="dxf"
         )
-        arc, circle, bulge, text = path.entities
+        arc, circle, bulge, text, poly = path.entities
         v, h = path.vertices, 5 * g.np.sqrt(0.5)
         # ordered points check position and direction, matching ezdxf
         assert g.np.allclose(v[arc.points], [[45, 0], [50 - h, h], [50, 5]])
         assert g.np.allclose(v[circle.points], [[45, 0], [50, 5], [55, 0]])
         assert g.np.allclose(bulge.bounds(v), [[0, 0], [10, 5]])
         assert g.np.allclose(v[[text.origin, text.vector]], [[50, 0], [49, 0]])
+        # the bulge has to be mirrored along with the points it connects
+        assert g.np.allclose(v[poly.points], [[10, 0], [5, 5], [0, 0]])
 
     def test_extrusion_file(self):
         # from GDAL's autotest: the same shapes in each quadrant,

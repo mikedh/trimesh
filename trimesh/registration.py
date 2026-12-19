@@ -306,13 +306,19 @@ def procrustes(
         ((b_nonzero - bcenter) / bscale).T, ((a_nonzero - acenter) / ascale) * w_norm
     )
 
-    u, _s, vh = np.linalg.svd(target)
+    u, s, vh = np.linalg.svd(target)
 
     if reflection:
         R = np.dot(u, vh)
     else:
         # no reflection allowed, so determinant must be 1.0
-        R = np.dot(np.dot(u, np.diag([1, 1, np.linalg.det(np.dot(u, vh))])), vh)
+        flip = [1, 1, np.linalg.det(np.dot(u, vh))]
+        s *= flip
+        R = np.dot(u * flip, vh)
+
+    if scale:
+        # the ratio of sizes is only the least squares scale without noise
+        bscale *= s.sum()
 
     # Compute our 4D transformation matrix encoding
     # a -> (R @ (a - acenter)/ascale) * bscale + bcenter

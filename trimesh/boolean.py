@@ -10,13 +10,17 @@ import numpy as np
 from . import interfaces
 from .exceptions import ExceptionWrapper
 from .iteration import reduce_cascade
-from .typed import BooleanEngineType, BooleanOperationType, Callable, Sequence
+from .typed import Any, BooleanEngineType, BooleanOperationType, Callable, Sequence
 
 try:
     from manifold3d import Manifold, Mesh
 except BaseException as E:
     Mesh = ExceptionWrapper(E)
     Manifold = ExceptionWrapper(E)
+
+# found on first use by `__getattr__` rather than on import
+_engines: dict[str | None, Callable]
+engines_available: set[str | None]
 
 
 def difference(
@@ -47,7 +51,7 @@ def difference(
       A `Trimesh` that contains `meshes[0] - meshes[1:]`
     """
 
-    return _engines[engine](
+    return __getattr__("_engines")[engine](
         meshes, operation="difference", check_volume=check_volume, **kwargs
     )
 
@@ -79,7 +83,7 @@ def union(
     union
       A `Trimesh` that contains the union of all passed meshes.
     """
-    return _engines[engine](
+    return __getattr__("_engines")[engine](
         meshes, operation="union", check_volume=check_volume, **kwargs
     )
 
@@ -111,7 +115,7 @@ def intersection(
     intersection
       A `Trimesh` that contains the intersection geometry.
     """
-    return _engines[engine](
+    return __getattr__("_engines")[engine](
         meshes, operation="intersection", check_volume=check_volume, **kwargs
     )
 
@@ -181,32 +185,45 @@ def boolean_manifold(
     )
 
 
-# which backend boolean engines do we have
-_engines: dict[str, Callable] = {}
+def __getattr__(name: str) -> Any:
+    """
+    Find the boolean engines when `_engines` or `engines_available` is first
+    used rather than on import as searching `PATH` is slow on Windows.
+    """
+    if name in globals():
+        return globals()[name]
+    if name not in ("_engines", "engines_available"):
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    # which backend boolean engines do we have
+    _engines: dict[str, Callable] = {}
 
-if isinstance(Manifold, ExceptionWrapper):
-    # manifold isn't available so use the import error
-    _engines["manifold"] = Manifold
-else:
-    # manifold3d is the preferred option
-    _engines["manifold"] = boolean_manifold
+    if isinstance(Manifold, ExceptionWrapper):
+        # manifold isn't available so use the import error
+        _engines["manifold"] = Manifold
+    else:
+        # manifold3d is the preferred option
+        _engines["manifold"] = boolean_manifold
 
+    if interfaces.blender.exists:
+        # we have `blender` in the path which  we can call with subprocess
+        _engines["blender"] = interfaces.blender.boolean
+    else:
+        # failing that add a helpful error message
+        _engines["blender"] = ExceptionWrapper(ImportError("`blender` is not in `PATH`"))
 
-if interfaces.blender.exists:
-    # we have `blender` in the path which  we can call with subprocess
-    _engines["blender"] = interfaces.blender.boolean
-else:
-    # failing that add a helpful error message
-    _engines["blender"] = ExceptionWrapper(ImportError("`blender` is not in `PATH`"))
+    # pick the first value that isn't an ExceptionWrapper.
+    _engines[None] = next(
+        (v for v in _engines.values() if not isinstance(v, ExceptionWrapper)),
+        ExceptionWrapper(
+            ImportError(
+                "No boolean backend: `pip install manifold3d` or install `blender`"
+            )
+        ),
+    )
 
-# pick the first value that isn't an ExceptionWrapper.
-_engines[None] = next(
-    (v for v in _engines.values() if not isinstance(v, ExceptionWrapper)),
-    ExceptionWrapper(
-        ImportError("No boolean backend: `pip install manifold3d` or install `blender`")
-    ),
-)
-
-engines_available = {
-    k for k, v in _engines.items() if not isinstance(v, ExceptionWrapper)
-}
+    engines_available = {
+        k for k, v in _engines.items() if not isinstance(v, ExceptionWrapper)
+    }
+    # store on the module so this only happens once
+    globals().update(_engines=_engines, engines_available=engines_available)
+    return globals()[name]

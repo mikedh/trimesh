@@ -350,14 +350,20 @@ def scene_inertia(scene, transform: ArrayLike | None = None) -> NDArray[float64]
 
     # get the matrix ang geometry name for
     nodes = [graph[n] for n in graph.nodes_geometry]
-    # get the moment of inertia with the mesh moved to a location
-    moments = np.array(
-        [
-            geoms[g].moment_inertia_frame(np.dot(np.linalg.inv(mat), transform))
-            for mat, g in nodes
-            if hasattr(geoms[g], "moment_inertia_frame")
-        ],
-        dtype=np.float64,
-    )
+    nodes = [(m, geoms[g]) for m, g in nodes if hasattr(geoms[g], "moment_inertia_frame")]
+    # the transform of every instance into the requested frame
+    matrix = np.linalg.inv(transform) @ np.reshape([m for m, _ in nodes], (-1, 4, 4))
+    linear = matrix[:, :3, :3]
+    # an instance scales its mass by the volume change of its transform
+    scale = np.abs(np.linalg.det(linear)).reshape((-1, 1, 1))
+    mass = scale * np.reshape([g.mass for _, g in nodes], (-1, 1, 1))
+    center = [np.append(g.center_mass, 1.0) for _, g in nodes]
+    center = matrix[:, :3] @ np.reshape(center, (-1, 4, 1))
+    inertia = np.reshape([g.moment_inertia for _, g in nodes], (-1, 3, 3))
+    # inertia tensors can only be rotated so transform the covariance
+    # about each center of mass and then move it to the frame origin
+    covariance = np.eye(3) * inertia.trace(axis1=1, axis2=2).reshape((-1, 1, 1)) / 2.0
+    covariance = scale * linear @ (covariance - inertia) @ linear.transpose(0, 2, 1)
+    covariance = (covariance + mass * center @ center.transpose(0, 2, 1)).sum(axis=0)
 
-    return moments.sum(axis=0)
+    return np.eye(3) * covariance.trace() - covariance

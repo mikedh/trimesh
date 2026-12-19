@@ -482,6 +482,27 @@ def test_scene():
     # the two methods should return essentially identical results
     assert g.np.abs(diff).max() < 1e-3
 
+    # instances which scale, mirror or shear change the mass properties
+    # of their geometry so check against the same scene as a single mesh
+    mesh = g.get_mesh("featuretype.STL")
+    mesh.density = 2.5
+    pose = g.tf.rotation_matrix(1.0, [0, 1, 1], [5, 4, 3])
+    for matrix in [
+        g.tf.translation_matrix([1, 2, 3]),
+        g.tf.rotation_matrix(1.0, [1, 2, 3], [3, 2, 1]),
+        g.np.diag([2.0, 3.0, 0.5, 1.0]),
+        g.tf.reflection_matrix([1, 0, 0], [1, 1, 0]),
+        g.tf.shear_matrix(0.5, [1, 0, 0], [0, 0, 1], [0, 1, 0]),
+    ]:
+        s = g.trimesh.Scene(mesh)
+        s.add_geometry(mesh, transform=matrix)
+        ms = s.to_mesh()
+        ms.density = mesh.density
+        assert g.np.allclose(s.volume, ms.volume)
+        assert g.np.allclose(s.center_mass, ms.center_mass)
+        assert g.np.allclose(s.moment_inertia, ms.moment_inertia)
+        assert g.np.allclose(s.moment_inertia_frame(pose), ms.moment_inertia_frame(pose))
+
 
 def test_points_inertia():
     # function we're testing

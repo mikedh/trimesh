@@ -652,22 +652,6 @@ def closest_point(triangles, points):
         result[is_a] = a[is_a]
         remain[is_a] = False
 
-    # When A and B coincide the triangle is the segment AC (or a point).
-    # Handle these before the AB projection, whose denominator is |AB|**2.
-    collapsed_ab = np.all(ab == 0.0, axis=1)
-    if collapsed_ab.any():
-        segment = ac[collapsed_ab]
-        length_squared = np.sum(segment**2, axis=1)
-        factor = np.zeros(len(segment), dtype=np.float64)
-        np.divide(
-            np.sum(ap[collapsed_ab] * segment, axis=1),
-            length_squared,
-            out=factor,
-            where=length_squared > 0,
-        )
-        result[collapsed_ab] = a[collapsed_ab] + np.clip(factor, 0, 1)[:, None] * segment
-        remain[collapsed_ab] = False
-
     # check if P in vertex region outside B
     bp = points - b
     d3 = np.dot(ab * bp, ones)
@@ -681,7 +665,7 @@ def closest_point(triangles, points):
 
     # check if P in edge region of AB, if so return projection of P onto A
     vc = (d1 * d4) - (d3 * d2)
-    is_ab = (vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0) & remain
+    is_ab = (vc <= 0.0) & (d1 >= 0.0) & (d3 < 0.0) & remain
     if any(is_ab):
         v = (d1[is_ab] / (d1[is_ab] - d3[is_ab])).reshape((-1, 1))
         result[is_ab] = a[is_ab] + (v * ab[is_ab])
@@ -720,7 +704,13 @@ def closest_point(triangles, points):
         v = (vb[remain] * denom).reshape((-1, 1))
         w = (vc[remain] * denom).reshape((-1, 1))
         # compute Q through its barycentric coordinates
-        result[remain] = a[remain] + (ab[remain] * v) + (ac[remain] * w)
+        edge = ab[remain]
+        face = a[remain] + (edge * v) + (ac[remain] * w)
+        # a triangle with no area has no face region so that is only a point
+        # on its line: slide it along AB until the offset is perpendicular,
+        # which it already is for a triangle that has area
+        factor = np.dot(edge * (points[remain] - face), ones) / np.dot(edge**2, ones)
+        result[remain] = face + edge * factor.reshape((-1, 1))
 
     return result
 

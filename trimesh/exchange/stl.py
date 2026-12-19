@@ -180,8 +180,10 @@ def load_stl_ascii(file_obj: Stream) -> dict:
         if solid_start > solid_end:
             raise ValueError("`endsolid` precedes `solid`!")
 
-        # get the chunk of text with this particular solid
-        solid = raw_lower[solid_start:solid_end]
+        # get the chunk of text with this particular solid after
+        # the header line as the name may contain any keyword
+        header_end = raw_lower.find("\n", solid_start)
+        solid = raw_lower[header_end:solid_end]
 
         # extract the vertices
         vertex_text = solid.split("vertex")
@@ -213,13 +215,8 @@ def load_stl_ascii(file_obj: Stream) -> dict:
         except BaseException:
             util.log.warning("failed to extract face_normals", exc_info=True)
 
-        try:
-            # Previously checked to make sure there was matching 'solid' for 'endsolid'
-            # the name is right after the `solid` keyword if it exists
-            name = raw_mixed[solid_start : solid_start + solid.find("\n")][6:].strip()
-        except BaseException:
-            # will be filled in by unique_name
-            name = None
+        # the name is right after the `solid` keyword if it exists
+        name = raw_mixed[solid_start + len("solid") : header_end].strip()
 
         # make sure geometry has a unique name for the scene
         name = util.unique_name(name, kwargs)

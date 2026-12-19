@@ -640,7 +640,8 @@ class PBRMaterial(Material):
 
     def copy(self):
         # doing a straight deepcopy fails due to PIL images
-        kwargs = {}
+        # an omitted doubleSided would fall back to False in the constructor
+        kwargs = {"doubleSided": None}
         # collect stored values as kwargs
         for k, v in self._data.items():
             if v is None:
@@ -719,9 +720,12 @@ class PBRMaterial(Material):
         hash : int
           Hash of image and parameters
         """
+        # include the key so one value in two properties is different
         return hash(
-            b"".join(
-                np.asanyarray(v).tobytes() for v in self._data.values() if v is not None
+            tuple(
+                (k, np.asanyarray(v).tobytes())
+                for k, v in self._data.items()
+                if v is not None
             )
         )
 

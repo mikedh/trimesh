@@ -1,6 +1,4 @@
 import collections
-import subprocess
-import tempfile
 from string import Template
 
 import numpy as np
@@ -631,6 +629,9 @@ def _elements_to_kwargs(elements, fix_texture, image, prefer_color=None):
             # incorrectly is a ValueError
             pass
 
+    # keep the polygons to map per-face data onto triangles
+    polygons = faces
+
     if faces is not None:
         shape = np.shape(faces)
         if len(shape) != 2:
@@ -713,7 +714,18 @@ def _elements_to_kwargs(elements, fix_texture, image, prefer_color=None):
 
     # if both vertex and face color are defined pick the one
     if "face" in elements:
-        kwargs["face_colors"] = _element_colors(elements["face"])
+        face_colors = _element_colors(elements["face"])
+        shape = np.shape(polygons)
+        if face_colors is not None and polygons is not None and shape[1:] != (3,):
+            if len(shape) == 2:
+                # all polygons have the same number of vertices
+                index = np.broadcast_to(np.arange(shape[0]).reshape((-1, 1)), shape)
+            else:
+                index = [[i] * len(p) for i, p in enumerate(polygons)]
+            # triangulate the face indices the same way as the faces
+            index = triangulate_quads(index).reshape((-1, 3))[:, 0]
+            face_colors = face_colors[index]
+        kwargs["face_colors"] = face_colors
     if "vertex" in elements:
         kwargs["vertex_colors"] = _element_colors(elements["vertex"])
 
@@ -1025,80 +1037,5 @@ def _ply_binary(elements, file_obj):
     populate_data(file_obj, elements)
 
 
-def export_draco(mesh, bits=28):
-    """
-    Export a mesh using Google's Draco compressed format.
-
-    Only works if draco_encoder is in your PATH:
-    https://github.com/google/draco
-
-    Parameters
-    ----------
-    mesh : Trimesh object
-      Mesh to export
-    bits : int
-      Bits of quantization for position
-      tol.merge=1e-8 is roughly 25 bits
-
-    Returns
-    ----------
-    data : str or bytes
-      DRC file bytes
-    """
-    with tempfile.NamedTemporaryFile(suffix=".ply") as temp_ply:
-        temp_ply.write(export_ply(mesh))
-        temp_ply.flush()
-        with tempfile.NamedTemporaryFile(suffix=".drc") as encoded:
-            subprocess.check_output(
-                [
-                    draco_encoder,
-                    "-qp",
-                    str(int(bits)),
-                    "-i",
-                    temp_ply.name,
-                    "-o",
-                    encoded.name,
-                ]
-            )
-            encoded.seek(0)
-            data = encoded.read()
-    return data
-
-
-def load_draco(file_obj, **kwargs):
-    """
-    Load a mesh from Google's Draco format.
-
-    Parameters
-    ----------
-    file_obj : file- like object
-      Contains data
-
-    Returns
-    ----------
-    kwargs : dict
-      Keyword arguments to construct a Trimesh object
-    """
-
-    with tempfile.NamedTemporaryFile(suffix=".drc") as temp_drc:
-        temp_drc.write(file_obj.read())
-        temp_drc.flush()
-
-        with tempfile.NamedTemporaryFile(suffix=".ply") as temp_ply:
-            subprocess.check_output(
-                [draco_decoder, "-i", temp_drc.name, "-o", temp_ply.name]
-            )
-            temp_ply.seek(0)
-            kwargs = load_ply(temp_ply)
-    return kwargs
-
-
 _ply_loaders = {"ply": load_ply}
 _ply_exporters = {"ply": export_ply}
-
-draco_encoder = util.which("draco_encoder")
-draco_decoder = util.which("draco_decoder")
-if draco_decoder is not None:
-    _ply_loaders["drc"] = load_draco
-if draco_encoder is not None:
-    _ply_exporters["drc"] = export_draco

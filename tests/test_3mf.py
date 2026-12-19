@@ -85,6 +85,27 @@ def test_roundtrip():
             assert s_partnumbers == r_partnumbers, (s_partnumbers, r_partnumbers)
 
 
+def test_body_name_collision():
+    scene = g.trimesh.Scene()
+    for i in range(2):
+        parent = f"Bracket({i + 1})"
+        scene.graph.update(frame_to=parent, translation=[10 * i, 0, 0])
+        scene.add_geometry(
+            g.trimesh.creation.box(extents=[i + 1] * 3),
+            geom_name=f"Body{i + 1}",
+            node_name=f"part{i + 1}",
+            parent_node_name=parent,
+        )
+
+    loaded = g.trimesh.load_scene(
+        g.io.BytesIO(scene.export(file_type="3mf")), file_type="3mf"
+    )
+    parts = sorted(loaded.dump(), key=lambda mesh: mesh.centroid[0])
+    assert g.np.allclose([m.centroid for m in parts], [[0, 0, 0], [10, 0, 0]])
+    assert g.np.allclose([m.volume for m in parts], [1, 8])
+    assert len(loaded.geometry) == 2
+
+
 def test_root_model_path():
     # the root model part is named by `_rels/.rels` and part names
     # are case-insensitive so a renamed mixed-case root must load
@@ -168,6 +189,18 @@ def test_component_path():
         for t in (s.triangles, g.np.vstack([m.triangles for m in expected]))
     ]
     assert g.np.array_equal(*(r[g.np.lexsort(r.T)] for r in rows))
+
+    # components are a tree: a cycle on itself or back to the root
+    # never reaches a mesh so the file must be rejected
+    for cycle in ('objectid="4"', 'p:path="/3D/3dmodel.model" objectid="3"'):
+        cyclic = sub.replace("</components>", f"<component {cycle}/></components>")
+        archive = g.trimesh.util.compress({"3D/3dmodel.model": root, name: cyclic})
+        try:
+            g.trimesh.load_scene(g.trimesh.util.wrap_as_stream(archive), file_type="3mf")
+        except ValueError as E:
+            assert "cycle" in str(E)
+            continue
+        raise AssertionError(f"cyclic component {cycle} loaded")
 
 
 def test_metadata():
