@@ -220,6 +220,36 @@ def test_reverse():
     assert len(s.graph.transforms.edge_data) == 2
 
 
+def test_transform_direction():
+    graph = g.trimesh.scene.transforms.SceneGraph(base_frame="world")
+    graph.update(
+        frame_from="world",
+        frame_to="parent",
+        matrix=g.np.array(
+            [
+                [0.0, -1.0, 0.0, 10.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+        ),
+    )
+    graph.update(
+        frame_from="parent",
+        frame_to="child",
+        translation=[2, 0, 0],
+    )
+
+    forward, _ = graph.get(frame_from="world", frame_to="child")
+    reverse, _ = graph.get(frame_from="child", frame_to="world")
+
+    local = g.np.array([1.0, 0.0, 0.0, 1.0])
+    world = g.np.array([10.0, 3.0, 0.0, 1.0])
+
+    g.np.testing.assert_allclose(forward @ local, world, atol=1e-8)
+    g.np.testing.assert_allclose(reverse @ world, local, atol=1e-8)
+
+
 def test_shortest_path():
     # compare the EnforcedForest shortest path algo
     # to the more general networkx.shortest_path algo
