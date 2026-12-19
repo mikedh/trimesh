@@ -184,6 +184,26 @@ class DXFTest(g.unittest.TestCase):
         # all arcs should be 180 degree slot end caps
         assert g.np.allclose(spans, g.np.pi)
 
+    def test_polyline_layer(self):
+        # the same open polyline as LWPOLYLINE and POLYLINE, straight and
+        # with a bulge on the first segment, each on a layer named for its `x`
+        text = "0 SECTION 2 ENTITIES "
+        for x, bulge in [(0, ""), (100, "42 1 "), (200, ""), (300, "42 1 ")]:
+            points = [f"10 {x} 20 0 {bulge}", f"10 {x + 10} 20 0 ", f"10 {x + 10} 20 5 "]
+            if x < 200:
+                text += f"0 LWPOLYLINE 8 L{x} 90 3 70 0 " + "".join(points)
+            else:
+                text += f"0 POLYLINE 8 L{x} 66 1 70 0 "
+                text += "".join(f"0 VERTEX 8 L{x} {p}" for p in points) + "0 SEQEND "
+        text += "0 ENDSEC 0 EOF"
+        path = g.trimesh.load_path(g.io_wrap("\n".join(text.split())), file_type="dxf")
+        # a bulged polyline is loaded as an arc and a line
+        assert len(path.entities) == 6
+        # every entity is on the layer of the polyline it was drawn by
+        for entity in path.entities:
+            x = path.vertices[entity.points][:, 0].min() // 100 * 100
+            assert entity.layer == f"L{int(x)}"
+
     def test_text(self):
         # load file with a single text entity
         original = g.get_mesh("2D/text.dxf")
