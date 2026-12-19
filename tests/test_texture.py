@@ -210,6 +210,25 @@ class TextureTest(g.unittest.TestCase):
         c = m.copy()
         assert c.visual.uv is None
 
+    def test_solid_material_vertex_colors(self):
+        rgba = [204, 51, 26, 128]
+        material = g.trimesh.visual.material.PBRMaterial(baseColorFactor=rgba)
+        mesh = g.trimesh.creation.box()
+        mesh.visual = g.trimesh.visual.TextureVisuals(material=material)
+        expected = g.np.tile(rgba, (len(mesh.vertices), 1))
+        mesh.visual = mesh.visual.to_color()
+        g.np.testing.assert_array_equal(mesh.visual.vertex_colors, expected)
+
+        restored = g.trimesh.load_mesh(
+            g.io.BytesIO(mesh.export(file_type="ply")), file_type="ply"
+        )
+        g.np.testing.assert_array_equal(restored.visual.vertex_colors, expected)
+
+        detached = g.trimesh.visual.TextureVisuals(
+            uv=mesh.vertices[:, :2], material=material
+        )
+        g.np.testing.assert_array_equal(detached.to_color().vertex_colors, expected)
+
     def test_pbr_nouv_export(self):
         # Test that we can properly save and load a pbr material without uv and texture image.
         material = g.trimesh.visual.material.PBRMaterial(

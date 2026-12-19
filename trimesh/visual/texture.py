@@ -150,6 +150,12 @@ class TextureVisuals(Visuals):
         """
         # find the color at each UV coordinate
         colors = self.material.to_color(self.uv)
+        # A solid material returns one color for the entire mesh.
+        if np.shape(colors) in ((3,), (4,)):
+            mesh = getattr(self, "mesh", None)
+            points = self.uv if mesh is None else mesh.vertices
+            if points is not None:
+                colors = np.tile(colors, (len(points), 1))
         # create ColorVisuals from result
         vis = color.ColorVisuals(vertex_colors=colors)
         return vis
