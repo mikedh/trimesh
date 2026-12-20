@@ -898,7 +898,7 @@ def _append_mesh(
         hasattr(mesh.visual, "vertex_attributes")
         and "color" in mesh.visual.vertex_attributes
     ):
-        vertex_colors = mesh.visual.vertex_attributes["color"].copy()
+        vertex_colors = mesh.visual.vertex_attributes["color"]
     else:
         vertex_colors = None
 
@@ -2185,7 +2185,8 @@ def _append_material(mat, tree, buffer_items, mat_hashes, extension_webp):
       Binary blobs with various data
     mat_hashes : dict
       Which materials have already been added
-      Stored as { hashed : material index }
+      Stored as { hashed : material index } and
+      { ("id", id(material)) : (hashed, material) }
     extension_webp : bool
       Export textures as webP using EXT_texture_webp extension.
 
@@ -2197,9 +2198,11 @@ def _append_material(mat, tree, buffer_items, mat_hashes, extension_webp):
     # materials are hashable but that reads every pixel of a texture
     # so only hash each material object once and then look it up by `id`
     # and keep the material so its `id` can't be reused during export
-    if id(mat) not in mat_hashes:
-        mat_hashes[id(mat)] = (hash(mat), mat)
-    hashed = mat_hashes[id(mat)][0]
+    # keyed by a tuple so an `id` can't collide with a hash
+    key = ("id", id(mat))
+    if key not in mat_hashes:
+        mat_hashes[key] = (hash(mat), mat)
+    hashed = mat_hashes[key][0]
     # check stored material indexes to see if material
     # has already been added
     if hashed in mat_hashes:

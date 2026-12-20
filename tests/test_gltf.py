@@ -711,8 +711,14 @@ class GLTFTest(g.unittest.TestCase):
         scene = g.trimesh.Scene()
         for values in kwargs:
             material = g.trimesh.visual.material.PBRMaterial(**values)
+            # the same values assigned in a different order are the same material
+            late = g.trimesh.visual.material.PBRMaterial(doubleSided=None)
+            for key, value in values.items():
+                setattr(late, key, value)
+            late.doubleSided = False
             # a copy should be the same material
-            assert hash(material.copy()) == hash(material)
+            assert hash(material.copy()) == hash(material) == hash(late)
+            assert hash(late.copy()) == hash(late)
             box = g.trimesh.creation.box()
             box.visual = g.trimesh.visual.TextureVisuals(
                 uv=g.np.zeros((8, 2)), material=material

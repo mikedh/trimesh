@@ -344,6 +344,8 @@ def scene_inertia(scene, transform: ArrayLike | None = None) -> NDArray[float64]
     moment : (3, 3)
       Inertia tensor about requested frame
     """
+    if transform is None:
+        transform = np.eye(4)
     # shortcuts for tight loop
     graph = scene.graph
     geoms = scene.geometry

@@ -648,7 +648,7 @@ def closest_point(triangles, points):
 
     # is the point at A
     is_a = np.logical_and(d1 <= 0.0, d2 <= 0.0)
-    if any(is_a):
+    if is_a.any():
         result[is_a] = a[is_a]
         remain[is_a] = False
 
@@ -659,14 +659,14 @@ def closest_point(triangles, points):
 
     # do the logic check
     is_b = (d3 >= 0.0) & (d4 <= d3) & remain
-    if any(is_b):
+    if is_b.any():
         result[is_b] = b[is_b]
         remain[is_b] = False
 
     # check if P in edge region of AB, if so return projection of P onto A
     vc = (d1 * d4) - (d3 * d2)
     is_ab = (vc <= 0.0) & (d1 >= 0.0) & (d3 < 0.0) & remain
-    if any(is_ab):
+    if is_ab.any():
         v = (d1[is_ab] / (d1[is_ab] - d3[is_ab])).reshape((-1, 1))
         result[is_ab] = a[is_ab] + (v * ab[is_ab])
         remain[is_ab] = False
@@ -676,14 +676,14 @@ def closest_point(triangles, points):
     d5 = np.dot(ab * cp, ones)
     d6 = np.dot(ac * cp, ones)
     is_c = (d6 >= 0.0) & (d5 <= d6) & remain
-    if any(is_c):
+    if is_c.any():
         result[is_c] = c[is_c]
         remain[is_c] = False
 
     # check if P in edge region of AC, if so return projection of P onto AC
     vb = (d5 * d2) - (d1 * d6)
     is_ac = (vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0) & remain
-    if any(is_ac):
+    if is_ac.any():
         w = (d2[is_ac] / (d2[is_ac] - d6[is_ac])).reshape((-1, 1))
         result[is_ac] = a[is_ac] + w * ac[is_ac]
         remain[is_ac] = False
@@ -691,14 +691,14 @@ def closest_point(triangles, points):
     # check if P in edge region of BC, if so return projection of P onto BC
     va = (d3 * d6) - (d5 * d4)
     is_bc = (va <= 0.0) & ((d4 - d3) >= 0.0) & ((d5 - d6) >= 0.0) & remain
-    if any(is_bc):
+    if is_bc.any():
         d43 = d4[is_bc] - d3[is_bc]
         w = (d43 / (d43 + (d5[is_bc] - d6[is_bc]))).reshape((-1, 1))
         result[is_bc] = b[is_bc] + w * (c[is_bc] - b[is_bc])
         remain[is_bc] = False
 
     # any remaining points must be inside face region
-    if any(remain):
+    if remain.any():
         # point is inside face region
         denom = 1.0 / (va[remain] + vb[remain] + vc[remain])
         v = (vb[remain] * denom).reshape((-1, 1))

@@ -36,6 +36,15 @@ def test_rgba_integer():
         check = to_rgba(g.np.array([half, half, half], dtype=dtype))
         assert g.np.allclose(check, [127, 127, 127, 255], atol=1), check
 
+    # floats scale to 0-255 with `nan` and `inf` as zero
+    # and the passed array is never modified in place
+    colors = g.np.array([[g.np.nan, g.np.inf, -g.np.inf, 0.5], [1.0, 2.0, -1.0, 1.0]])
+    original = colors.copy()
+    check = to_rgba(colors)
+    assert check.dtype == g.np.uint8
+    assert (check == [[0, 0, 0, 128], [255, 255, 0, 255]]).all(), check
+    assert g.np.array_equal(colors, original, equal_nan=True)
+
 
 def test_rgba_signed_integer():
     from trimesh.visual.color import to_rgba

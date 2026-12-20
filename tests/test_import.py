@@ -5,12 +5,9 @@ test_import.py
 Make sure trimesh is importing right.
 """
 
-import platform
 import subprocess
 import sys
-import tempfile
 import unittest
-from unittest import mock
 
 
 class ImportTests(unittest.TestCase):
@@ -34,28 +31,16 @@ class ImportTests(unittest.TestCase):
 
         # searching `PATH` for executables takes seconds on Windows
         # so importing trimesh should never call `shutil.which`
-        code = "import shutil; shutil.which = None; import trimesh"
+        code = "; ".join(
+            [
+                "import shutil",
+                "shutil.which = None",
+                "import trimesh",
+                "trimesh.boolean._engines[None]",
+                "trimesh.exchange.binvox.Binvoxer",
+            ]
+        )
         subprocess.check_call([sys.executable, "-c", code])
-
-        # directories matching the current platform's patterns
-        # should be searched after `PATH` in reverse sorted order
-        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ):
-            for name in ["Blender 4.2", "Blender 3.6", "other"]:
-                os.makedirs(os.path.join(root, name))
-            # patterns may use environment variables like `%ProgramFiles%`
-            os.environ["TRIMESH_SEARCH_ROOT"] = root
-            pattern = (os.path.join("${TRIMESH_SEARCH_ROOT}", "*Blender*"),)
-            names = ["windows", "darwin", "linux"]
-            search = trimesh.interfaces.blender.SearchPath(
-                **dict.fromkeys(names, pattern)
-            )
-            expected = [os.path.join(root, f"Blender {v}") for v in ["4.2", "3.6"]]
-            entries = [p for p in os.environ["PATH"].split(os.pathsep) if len(p) > 0]
-            assert str(search).split(os.pathsep) == entries + expected
-            # patterns for other platforms are not searched
-            names.remove(platform.system().lower())
-            other = trimesh.interfaces.blender.SearchPath(**dict.fromkeys(names, pattern))
-            assert str(other).split(os.pathsep) == entries
 
 
 if __name__ == "__main__":

@@ -19,7 +19,6 @@ except BaseException as E:
     Manifold = ExceptionWrapper(E)
 
 # found on first use by `__getattr__` rather than on import
-_engines: dict[str | None, Callable]
 engines_available: set[str | None]
 
 
@@ -51,7 +50,7 @@ def difference(
       A `Trimesh` that contains `meshes[0] - meshes[1:]`
     """
 
-    return __getattr__("_engines")[engine](
+    return _engines[engine](
         meshes, operation="difference", check_volume=check_volume, **kwargs
     )
 
@@ -83,7 +82,7 @@ def union(
     union
       A `Trimesh` that contains the union of all passed meshes.
     """
-    return __getattr__("_engines")[engine](
+    return _engines[engine](
         meshes, operation="union", check_volume=check_volume, **kwargs
     )
 
@@ -115,7 +114,7 @@ def intersection(
     intersection
       A `Trimesh` that contains the intersection geometry.
     """
-    return __getattr__("_engines")[engine](
+    return _engines[engine](
         meshes, operation="intersection", check_volume=check_volume, **kwargs
     )
 
@@ -185,45 +184,34 @@ def boolean_manifold(
     )
 
 
+# which backend boolean engines do we have where `blender` searches
+# `PATH` and raises a helpful error when it is called if not found
+if isinstance(Manifold, ExceptionWrapper):
+    # manifold isn't available so use the import error
+    _engines: dict[str | None, Callable] = {
+        "manifold": Manifold,
+        "blender": interfaces.blender.boolean,
+        None: interfaces.blender.boolean,
+    }
+else:
+    # manifold3d is the preferred option
+    _engines = {
+        "manifold": boolean_manifold,
+        "blender": interfaces.blender.boolean,
+        None: boolean_manifold,
+    }
+
+
 def __getattr__(name: str) -> Any:
     """
-    Find the boolean engines when `_engines` or `engines_available` is first
-    used rather than on import as searching `PATH` is slow on Windows.
+    Find `engines_available` when it is used rather than on
+    import as searching `PATH` for blender is slow on Windows.
     """
-    if name in globals():
-        return globals()[name]
-    if name not in ("_engines", "engines_available"):
+    if name != "engines_available":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    # which backend boolean engines do we have
-    _engines: dict[str, Callable] = {}
-
-    if isinstance(Manifold, ExceptionWrapper):
-        # manifold isn't available so use the import error
-        _engines["manifold"] = Manifold
-    else:
-        # manifold3d is the preferred option
-        _engines["manifold"] = boolean_manifold
-
-    if interfaces.blender.exists:
-        # we have `blender` in the path which  we can call with subprocess
-        _engines["blender"] = interfaces.blender.boolean
-    else:
-        # failing that add a helpful error message
-        _engines["blender"] = ExceptionWrapper(ImportError("`blender` is not in `PATH`"))
-
-    # pick the first value that isn't an ExceptionWrapper.
-    _engines[None] = next(
-        (v for v in _engines.values() if not isinstance(v, ExceptionWrapper)),
-        ExceptionWrapper(
-            ImportError(
-                "No boolean backend: `pip install manifold3d` or install `blender`"
-            )
-        ),
-    )
-
-    engines_available = {
-        k for k, v in _engines.items() if not isinstance(v, ExceptionWrapper)
+    available = {
+        "manifold": not isinstance(Manifold, ExceptionWrapper),
+        "blender": interfaces.blender.exists,
     }
-    # store on the module so this only happens once
-    globals().update(_engines=_engines, engines_available=engines_available)
-    return globals()[name]
+    available[None] = any(available.values())
+    return {k for k, v in available.items() if v}

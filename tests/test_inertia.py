@@ -502,6 +502,10 @@ def test_scene():
         assert g.np.allclose(s.center_mass, ms.center_mass)
         assert g.np.allclose(s.moment_inertia, ms.moment_inertia)
         assert g.np.allclose(s.moment_inertia_frame(pose), ms.moment_inertia_frame(pose))
+        # the default frame is the scene base frame
+        assert g.np.allclose(
+            g.trimesh.inertia.scene_inertia(s), ms.moment_inertia_frame(g.np.eye(4))
+        )
 
 
 def test_points_inertia():

@@ -721,12 +721,9 @@ class PBRMaterial(Material):
           Hash of image and parameters
         """
         # include the key so one value in two properties is different
+        # and sort so the order fields were assigned doesn't matter
         return hash(
-            tuple(
-                (k, np.asanyarray(v).tobytes())
-                for k, v in self._data.items()
-                if v is not None
-            )
+            tuple((k, np.asanyarray(v).tobytes()) for k, v in sorted(self._data.items()))
         )
 
 

@@ -1,7 +1,6 @@
 import glob
 import os
 import platform
-from dataclasses import dataclass
 
 from .. import util
 from ..constants import log
@@ -13,50 +12,19 @@ from .generic import MeshScript
 exists: bool
 _blender_executable: str | None
 
-
-@dataclass
-class SearchPath:
-    """
-    Glob patterns of directories to search for an executable in
-    addition to `PATH` keyed by `platform.system().lower()`, which
-    may contain `~` or environment variables like `%ProgramFiles%`.
-    """
-
-    windows: tuple[str, ...] = ()
-    darwin: tuple[str, ...] = ()
-    linux: tuple[str, ...] = ()
-
-    def __str__(self) -> str:
-        """
-        Get `PATH` followed by directories matching this platform's
-        patterns in reverse sorted order, as `shutil.which` expects.
-        """
-        patterns = getattr(self, platform.system().lower(), ())
-        paths = os.environ.get("PATH", "").split(os.pathsep)
-        paths.extend(
-            path
-            for pattern in patterns
-            for path in sorted(
-                glob.glob(os.path.expandvars(os.path.expanduser(pattern))), reverse=True
-            )
-        )
-        return os.pathsep.join(p for p in paths if len(p) > 0)
-
-    def which(self, name: str) -> str | None:
-        """
-        Find an executable by name in these directories.
-
-        Parameters
-        ------------
-        name
-          The name of the executable, i.e. `blender`
-
-        Returns
-        ----------
-        path
-          The full path to the executable or None if not found.
-        """
-        return util.which(name, path=str(self))
+# blender is often installed outside of `PATH` on Windows and Mac
+# so also search directories matching these patterns by platform
+_blender_patterns = {
+    "windows": (
+        r"%ProgramFiles%\Blender Foundation\*Blender*",
+        r"%ProgramFiles(x86)%\Blender Foundation\*Blender*",
+    ),
+    "darwin": (
+        "/Applications/[Bb]lender*.app/Contents/MacOS",
+        "/Applications/Blender/[Bb]lender*.app/Contents/MacOS",
+        "~/Applications/[Bb]lender*.app/Contents/MacOS",
+    ),
+}
 
 
 def __getattr__(name: str) -> Any:
@@ -64,24 +32,22 @@ def __getattr__(name: str) -> Any:
     Search for `blender` when `exists` or `_blender_executable` is first
     used rather than on import as searching `PATH` is slow on Windows.
     """
+    # also called directly so return values already stored on the module
     if name in globals():
         return globals()[name]
     if name not in ("exists", "_blender_executable"):
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    # blender is often installed outside of `PATH` on Windows and Mac
-    search = SearchPath(
-        windows=(
-            r"%ProgramFiles%\Blender Foundation\*Blender*",
-            r"%ProgramFiles(x86)%\Blender Foundation\*Blender*",
-        ),
-        darwin=(
-            "/Applications/[Bb]lender*.app/Contents/MacOS",
-            "/Applications/Blender/[Bb]lender*.app/Contents/MacOS",
-            "~/Applications/[Bb]lender*.app/Contents/MacOS",
-        ),
-    )
+    # `PATH` then matching directories with the newest version first
+    paths = os.environ.get("PATH", "").split(os.pathsep) + [
+        path
+        for pattern in _blender_patterns.get(platform.system().lower(), ())
+        for path in sorted(
+            glob.glob(os.path.expandvars(os.path.expanduser(pattern))), reverse=True
+        )
+    ]
+    search = os.pathsep.join(p for p in paths if len(p) > 0)
     log.debug("searching for blender in: %s", search)
-    executable = search.which("blender")
+    executable = util.which("blender", path=search)
     # store on the module so the search only happens once
     globals().update(_blender_executable=executable, exists=executable is not None)
     return globals()[name]
@@ -129,8 +95,11 @@ def boolean(
     result
       The result of the boolean operation on the provided meshes.
     """
-    if not __getattr__("exists"):
-        raise ValueError("No blender available!")
+    executable = __getattr__("_blender_executable")
+    if executable is None:
+        raise ValueError(
+            "No boolean backend: `pip install manifold3d` or install `blender`"
+        )
     if check_volume and not all(m.is_volume for m in meshes):
         raise ValueError("Not all meshes are volumes!")
 
@@ -158,7 +127,7 @@ def boolean(
     )
     with MeshScript(meshes=meshes, script=script, debug=debug) as blend:
         # substitute so a path with spaces stays one argument
-        blend.replacement["BLENDER"] = __getattr__("_blender_executable")
+        blend.replacement["BLENDER"] = executable
         result = blend.run("$BLENDER --background --python $SCRIPT")
 
     result = util.make_sequence(result)
@@ -178,7 +147,8 @@ def unwrap(
     """
     Run an unwrap operation using blender.
     """
-    if not __getattr__("exists"):
+    executable = __getattr__("_blender_executable")
+    if executable is None:
         raise ValueError("No blender available!")
 
     # get the template from our resources folder
@@ -189,7 +159,7 @@ def unwrap(
 
     with MeshScript(meshes=[mesh], script=script, exchange="obj", debug=debug) as blend:
         # substitute so a path with spaces stays one argument
-        blend.replacement["BLENDER"] = __getattr__("_blender_executable")
+        blend.replacement["BLENDER"] = executable
         result = blend.run("$BLENDER --background --python $SCRIPT")
 
     for m in util.make_sequence(result):

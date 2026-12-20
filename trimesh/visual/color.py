@@ -611,12 +611,10 @@ def to_rgba(colors: Any, dtype: DTypeLike = np.uint8) -> NDArray:
         raise ValueError(f"Unknown dtype: `{dtype}`")
 
     if colors.dtype.kind == "f":
-        # replace any `nan` or `inf` values with zero
-        colors[~np.isfinite(colors)] = 0.0
-
-        # multiple the 0.0 - 1.0 colors by the opaque value
-        # to scale them to the output data type's proper range
-        colors = np.clip(colors * opaque, 0.0, opaque)
+        # multiple the 0.0 - 1.0 colors by the opaque value to scale them
+        # to the output data type's range, with `nan` or `inf` as zero
+        # into a new array so the passed colors are never changed
+        colors = np.clip(np.where(np.isfinite(colors), colors * opaque, 0.0), 0.0, opaque)
 
         # if the requested output type is integer-like
         # make sure to round the multiplied floats

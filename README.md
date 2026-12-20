@@ -153,11 +153,13 @@ print(
 
 ## Security Promises
 
-Loading an untrusted mesh is like running untrusted code. `trimesh` applies a base level of hardening, but can't reasonably promise much. We disable [XML entity expansion](https://en.wikipedia.org/wiki/Billion_laughs_attack) and network access outside of explitly user-passed `Session` objects, ZIP archives are capped at 32 GB declared size, and STEP and Draco are decoded in sandboxes (upcoming: `cascadio` via a seccomp-locked subprocess, `trimkit` running `draco` in a WASM sandbox).
+Loading an untrusted mesh is like running untrusted code. `trimesh` applies a base level of hardening, but can't reasonably promise much. We disable [XML entity expansion](https://en.wikipedia.org/wiki/Billion_laughs_attack) and network access outside of explicitly user-passed `Session` objects, compressed archives are capped at 32 GB declared size, and STEP and Draco are decoded in sandboxes*.
 
 It's generally a good idea at minimum to load untrusted files in a memory and core limited, read-only file system Docker container with networking disabled (`--read-only --network none`).
 
 We have confidential security reports enabled on Github if you need to report something. Resource exhaustion from hostile input is out of scope for security advisories; please report it as a regular issue.
+
+* upcoming with cascadio>=0.2.0rc0 and [trimkit](https://github.com/trimesh/trimkit)
 
 
 ## Additional Notes
