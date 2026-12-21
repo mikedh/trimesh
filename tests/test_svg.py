@@ -50,6 +50,7 @@ def test_layer():
     # create two disjoint circles and apply layers
     a = g.trimesh.load_path(Point([0, 0]).buffer(1))
     a.apply_layer("ACIRCLE")
+    a.entities[0].metadata.update(id="A", mesh="part")
 
     b = g.trimesh.load_path(Point([2, 0]).buffer(1))
     b.apply_layer("BCIRCLE")
@@ -75,6 +76,7 @@ def test_layer():
     assert len(cX.entities) == len(c.entities)
     # should have skipped the layers
     assert len(aX.entities) == 1
+    assert aX.entities[0].metadata == a.entities[0].metadata
 
     # make
     aR = g.trimesh.load(

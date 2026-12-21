@@ -112,9 +112,9 @@ def _attrib_metadata(attrib: Mapping) -> dict:
     try:
         # try to retrieve any trimesh attributes as metadata
         return {
-            k.lstrip(_ns): _decode(v)
+            k.removeprefix(_ns): _decode(v)
             for k, v in attrib.items()
-            if k[1:].startswith(_ns_url)
+            if k.startswith(_ns)
         }
     except BaseException:
         return {}
