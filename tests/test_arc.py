@@ -272,6 +272,238 @@ def test_circle_is_closed():
         assert (d[0] == d[-1]).all(), g.np.linalg.norm(d[0] - d[-1])
 
 
+@g.pytest.mark.parametrize("far_x", [100.0, 500.0, 1000.0, 2000.0, 5000.0])
+def test_near_full_arc_large_extent(far_x):
+    """
+    A near-full open arc must not collapse its endpoints when another
+    entity makes the overall drawing scale large.
+    """
+    radius = 10.0
+    span_deg = 359.9
+    expected_arc_len = radius * g.np.radians(span_deg)
+    drawing = "".join(
+        (
+            "0\nSECTION\n2\nENTITIES\n",
+            f"0\nARC\n8\n0\n10\n0\n20\n0\n40\n{radius}\n50\n0\n51\n{span_deg}\n",
+            f"0\nLINE\n8\n0\n10\n{far_x}\n20\n0\n11\n{far_x + 1.0}\n21\n0\n",
+            "0\nENDSEC\n0\nEOF\n",
+        )
+    )
+    path = g.trimesh.load_path(g.io_wrap(drawing), file_type="dxf")
+
+    for _ in range(2):
+        arcs = [e for e in path.entities if isinstance(e, g.trimesh.path.entities.Arc)]
+        assert len(arcs) == 1
+        assert len(path.entities) == 2
+        arc = arcs[0]
+        assert arc.is_valid
+        assert not arc.closed
+        assert g.np.isclose(path.length, expected_arc_len + 1.0, rtol=1e-6)
+        assert g.np.allclose(
+            path.bounds,
+            [[-radius, -radius], [far_x + 1.0, radius]],
+            atol=1e-4,
+        )
+        discrete = arc.discrete(path.vertices, scale=path.scale)
+        assert g.np.isfinite(discrete).all()
+        assert g.np.allclose(g.np.linalg.norm(discrete, axis=1), radius, atol=1e-6)
+        chord_len = g.np.linalg.norm(g.np.diff(discrete, axis=0), axis=1).sum()
+        assert g.np.isclose(chord_len, expected_arc_len, rtol=1e-3)
+        # re-running process() must be idempotent
+        path.process()
+
+
+@g.pytest.mark.parametrize("duplicate_vertex", [False, True])
+@g.pytest.mark.parametrize("far_x", [500.0, 1000.0, 5000.0])
+def test_near_full_arc_preserves_line_connection(duplicate_vertex, far_x):
+    """
+    Protecting near-full arc endpoints must keep attached lines connected
+    whether they share the vertex index or duplicate the coordinates.
+    """
+    points = g.trimesh.path.arc.to_threepoint([0, 0], 10.0, [0.0, g.np.radians(359.9)])
+    vertices = g.np.vstack(
+        [points, points[-1] + [0.0, -1.0], [far_x, 0.0], [far_x + 1.0, 0.0], points[-1]]
+    )
+    path = g.trimesh.path.Path2D(
+        vertices=vertices,
+        entities=[
+            g.trimesh.path.entities.Arc([0, 1, 2]),
+            g.trimesh.path.entities.Line([6 if duplicate_vertex else 2, 3]),
+            g.trimesh.path.entities.Line([4, 5]),
+        ],
+        process=False,
+    )
+    path.merge_vertices()
+    arc, attached, _ = path.entities
+    assert arc.is_valid
+    assert arc.points[-1] == attached.points[0]
+    assert g.np.allclose(
+        path.vertices[attached.points[0]], points[-1], atol=1e-12, rtol=0
+    )
+
+
+def test_near_full_arc_attached_line_before_arc_with_tolerance():
+    """
+    When an attached line appears before the arc in the vertex array and has
+    sub-tolerance CAD rounding offset, local bucket refinement must keep the
+    line attached to its arc endpoint and close a loop across the small gap.
+    """
+    points = g.trimesh.path.arc.to_threepoint([0, 0], 10.0, [0.0, g.np.radians(359.9)])
+    eps = g.np.array([0.0, 1e-6])
+    # put the closing line vertices BEFORE the arc so the coarse bucket's first
+    # representative is a line endpoint with a 1e-6 offset
+    vertices = g.np.vstack(
+        [
+            points[2] + eps,
+            points[0] + eps,
+            points,
+            [[2000.0, 0.0], [2001.0, 0.0]],
+        ]
+    )
+    path = g.trimesh.path.Path2D(
+        vertices=vertices,
+        entities=[
+            g.trimesh.path.entities.Line([0, 1]),
+            g.trimesh.path.entities.Arc([2, 3, 4]),
+            g.trimesh.path.entities.Line([5, 6]),
+        ],
+        vertex_attributes={"idx": g.np.arange(len(vertices))},
+        process=True,
+    )
+    closing, arc, _ = path.entities
+    assert arc.is_valid
+    assert len(path.vertex_attributes["idx"]) == len(path.vertices)
+    assert closing.points[0] == arc.points[2]
+    assert closing.points[1] == arc.points[0]
+    assert len(path.paths) == 1
+    assert path.polygons_closed[0].is_valid
+    expected_len = (
+        10.0 * g.np.radians(359.9) + g.np.linalg.norm(points[0] - points[2]) + 1.0
+    )
+    assert g.np.isclose(path.length, expected_len, rtol=1e-5)
+    assert path.area <= g.np.pi * 10.0**2
+    assert g.np.isclose(path.area, g.np.pi * 10.0**2, rtol=2e-3)
+
+
+def test_small_closed_arc_and_3d_arc_large_extent():
+    """
+    A small closed circle and a 3D near-full arc should also survive
+    vertex merging in large-extent drawings.
+    """
+    circle_pts = g.trimesh.path.arc.to_threepoint([0.0, 0.0], 0.02)
+    path_2d = g.trimesh.path.Path2D(
+        vertices=g.np.vstack([circle_pts, [[2000.0, 0.0], [2001.0, 0.0]]]),
+        entities=[
+            g.trimesh.path.entities.Arc([0, 1, 2], closed=True),
+            g.trimesh.path.entities.Line([3, 4]),
+        ],
+        process=True,
+    )
+    assert len(path_2d.entities) == 2
+    assert path_2d.entities[0].is_valid
+    assert g.np.isclose(path_2d.length, 2.0 * g.np.pi * 0.02 + 1.0, rtol=1e-6)
+
+    arc_2d = g.trimesh.path.arc.to_threepoint(
+        [0.0, 0.0], 10.0, [0.0, g.np.radians(359.9)]
+    )
+    arc_3d = g.trimesh.util.stack_3D(arc_2d)
+    path_3d = g.trimesh.path.Path3D(
+        vertices=g.np.vstack([arc_3d, [[2000.0, 0.0, 5.0], [2001.0, 0.0, 5.0]]]),
+        entities=[
+            g.trimesh.path.entities.Arc([0, 1, 2]),
+            g.trimesh.path.entities.Line([3, 4]),
+        ],
+        process=True,
+    )
+    assert len(path_3d.entities) == 2
+    assert path_3d.entities[0].is_valid
+    assert g.np.isclose(path_3d.length, 10.0 * g.np.radians(359.9) + 1.0, rtol=1e-6)
+
+
+def test_coincident_arc_points_degenerate():
+    """
+    Coincident arc points must raise ValueError in arc_center rather than
+    returning NaN, must not crash discretize_arc, and must be dropped as
+    degenerate in Path.merge_vertices.
+    """
+    coincident = g.np.array([[10.0, 0.0], [-10.0, 0.0], [10.0, 0.0]])
+    with g.pytest.raises(ValueError):
+        g.trimesh.path.arc.arc_center(coincident)
+
+    discrete = g.trimesh.path.arc.discretize_arc(coincident)
+    assert g.np.isfinite(discrete).all()
+
+    path = g.trimesh.path.Path2D(
+        vertices=g.np.array([[10.0, 0.0], [-10.0, 0.0], [0.0, 0.0], [1.0, 0.0]]),
+        entities=[
+            g.trimesh.path.entities.Arc([0, 1, 0]),
+            g.trimesh.path.entities.Line([2, 3]),
+        ],
+        process=True,
+    )
+    assert len(path.entities) == 1
+    assert isinstance(path.entities[0], g.trimesh.path.entities.Line)
+    assert g.np.isclose(path.length, 1.0)
+
+
+@g.pytest.mark.parametrize("eps", [0.0, 1e-16, 1e-160])
+@g.pytest.mark.parametrize("closed", [False, True])
+def test_arc_bounds_colinear_and_near_colinear(eps, closed):
+    """
+    Strictly colinear and near-colinear degenerate arcs must fall back to
+    their control-point AABB without overflow or RuntimeWarning.
+    """
+    import warnings
+
+    pts = g.np.array([[[0.0, 0.0], [1.0, eps], [2.0, 0.0]]])
+    expected = g.np.array([[[0.0, 0.0], [2.0, eps]]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        bounds = g.trimesh.path.arc.arc_bounds(pts, [closed])
+    assert g.np.allclose(bounds, expected, atol=0.0, rtol=0.0)
+
+
+@g.pytest.mark.parametrize("reverse", [False, True])
+def test_near_full_arc_large_offset_rotated(reverse):
+    """
+    A near-full arc translated to large coordinates with a non-axis-aligned
+    start angle (CCW or CW) must preserve length, bounds, and discretization.
+    """
+    center = g.np.array([1e6, -2e6])
+    radius = 10.0
+    start_rad = g.np.radians(37.5)
+    span_rad = g.np.radians(359.9)
+    arc_pts = g.trimesh.path.arc.to_threepoint(
+        center, radius, [start_rad, start_rad + span_rad]
+    )
+    if reverse:
+        arc_pts = arc_pts[::-1]
+    far_line = g.np.array([center + [2000.0, 0.0], center + [2001.0, 0.0]])
+    path = g.trimesh.path.Path2D(
+        vertices=g.np.vstack([arc_pts, far_line]),
+        entities=[
+            g.trimesh.path.entities.Arc([0, 1, 2]),
+            g.trimesh.path.entities.Line([3, 4]),
+        ],
+        process=True,
+    )
+    arc = path.entities[0]
+    assert arc.is_valid
+    assert not arc.closed
+    expected_arc_len = radius * span_rad
+    assert g.np.isclose(path.length, expected_arc_len + 1.0, rtol=1e-6)
+    assert g.np.allclose(
+        path.bounds,
+        [center - [radius, radius], center + [2001.0, radius]],
+        atol=1e-4,
+    )
+    discrete = arc.discrete(path.vertices, scale=path.scale)
+    assert g.np.isfinite(discrete).all()
+    assert g.np.allclose(g.np.linalg.norm(discrete - center, axis=1), radius, atol=1e-5)
+    chord_len = g.np.linalg.norm(g.np.diff(discrete, axis=0), axis=1).sum()
+    assert g.np.isclose(chord_len, expected_arc_len, rtol=1e-3)
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
 

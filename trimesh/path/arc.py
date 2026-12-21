@@ -70,21 +70,22 @@ def arc_center(
     # perform radius calculation scaled to shortest edge
     # to avoid precision issues with small or large arcs
     scale = abc.min()
+    if scale < tol.zero:
+        raise ValueError("arc points are coincident!")
     # get the edge lengths scaled to the smallest
     edges = abc / scale
     # half the total length of the edges
     half = edges.sum() / 2.0
     # check the denominator for the radius calculation
     denom = half * np.prod(half - edges)
-    if denom < tol.merge:
+    if not np.isfinite(denom) or denom < tol.merge:
         raise ValueError("arc is colinear!")
     # find the radius and scale back after the operation
     radius = scale * ((np.prod(edges) / 4.0) / np.sqrt(denom))
 
-    # use a barycentric approach to get the center
-    ba2 = (abc2[[1, 2, 0, 0, 2, 1, 0, 1, 2]] * [1, 1, -1, 1, 1, -1, 1, 1, -1]).reshape(
-        (3, 3)
-    ).sum(axis=1) * abc2
+    # use a barycentric approach to get the center, using edge dot products
+    # directly to avoid catastrophic cancellation on near-full arcs
+    ba2 = -(vectors[[1, 2, 0]] * vectors[[2, 0, 1]]).sum(axis=1) * abc2
     center = points.T.dot(ba2) / ba2.sum()
 
     if tol.strict:
@@ -288,11 +289,13 @@ def arc_bounds(three: ArrayLike, closed: ArrayLike) -> NDArray[float64]:
     # the center is the point the same distance three points
     start_squared = (start**2).sum(axis=1, keepdims=True)
     end_squared = (end**2).sum(axis=1, keepdims=True)
+    valid = square > (tol.zero**2) * start_squared * end_squared
+    safe_square = np.where(valid, square, 1.0)
     dot = (start * end).sum(axis=1, keepdims=True)
     local_center = (
         end_squared * (start_squared - dot) * start
         + start_squared * (end_squared - dot) * end
-    ) / (2.0 * square)
+    ) / (2.0 * safe_square)
 
     # two perpendicular vectors in the arc's plane
     # `radial` points from the center to the start
@@ -301,7 +304,7 @@ def arc_bounds(three: ArrayLike, closed: ArrayLike) -> NDArray[float64]:
     tangent = (
         normal[:, [1, 2, 0]] * radial[:, [2, 0, 1]]
         - normal[:, [2, 0, 1]] * radial[:, [1, 2, 0]]
-    ) / np.sqrt(square)
+    ) / np.sqrt(safe_square)
 
     # the angle `t` of the end point
     center_to_end = end - local_center
@@ -329,10 +332,10 @@ def arc_bounds(three: ArrayLike, closed: ArrayLike) -> NDArray[float64]:
     # on the arc. if it doesn't, the largest or smallest value on that axis is at
     # an end of the arc and the three points include both ends
     lower = np.where(
-        np.mod(peak + np.pi, np.pi * 2.0) <= sweep,
+        valid & (np.mod(peak + np.pi, np.pi * 2.0) <= sweep),
         center - extent,
         padded.min(axis=1),
     )
-    upper = np.where(peak <= sweep, center + extent, padded.max(axis=1))
+    upper = np.where(valid & (peak <= sweep), center + extent, padded.max(axis=1))
     # drop the Z column added for 2D arcs
     return np.stack((lower, upper), axis=1)[:, :, :dimension]
