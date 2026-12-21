@@ -318,8 +318,15 @@ def load_3MF(file_obj, postprocess=True, **kwargs):
             # rename the part
             rename[id_name[next(iter(mesh_name))]] = id_name[parent].split("(")[0]
 
-        # apply the rename operation meshes
-        meshes = {rename[k]: m for k, m in meshes.items()}
+        reserved = set(rename.values())
+        renamed, counts = {}, {}
+        for k, m in meshes.items():
+            name = rename[k]
+            if name != k and (name in renamed or rename.get(name) == name):
+                rename[k] = unique_name(name, reserved, counts)
+                reserved.add(rename[k])
+            renamed[rename[k]] = m
+        meshes = renamed
         # rename geometry references in the scene graph
         for arg in graph_args:
             if "geometry" in arg:

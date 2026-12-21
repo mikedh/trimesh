@@ -267,6 +267,38 @@ def test_scene():
 
     assert g.np.isclose(e.area, s.area, rtol=0.01)
 
+    # `v`, `vt` and `vn` are each indexed on their own so a scene mixing
+    # geometry with and without UV or normals has to offset every one
+    geometry = {
+        "plain": g.trimesh.creation.box(),
+        "textured": g.get_mesh("fuze.obj"),
+        "cloud": g.trimesh.PointCloud(g.np.eye(3)),
+    }
+    for include_normals in (True, False):
+        for order in g.itertools.permutations(geometry.items()):
+            s = g.trimesh.Scene(dict(order))
+            obj, mtl = s.export(
+                file_type="obj", include_normals=include_normals, return_texture=True
+            )
+            e = g.trimesh.load(
+                g.io_wrap(obj),
+                file_type="obj",
+                resolver=g.trimesh.resolvers.ZipResolver(mtl),
+                split_objects=True,
+                group_material=False,
+                process=False,
+            )
+            source = {m.metadata["name"]: m for m in s.dump()}
+            # the point cloud has no faces to reload
+            assert set(e.geometry) == {"plain", "textured"}
+            for name, check in e.geometry.items():
+                assert g.np.array_equal(check.faces, source[name].faces)
+                assert g.np.allclose(check.vertices, source[name].vertices)
+                assert g.np.allclose(check.vertex_normals, source[name].vertex_normals)
+            assert g.np.allclose(
+                e.geometry["textured"].visual.uv, source["textured"].visual.uv
+            )
+
 
 def test_edge_cases():
     # a mesh with some NaN colors
@@ -320,7 +352,8 @@ def test_no_uv_but_mtl():
     sphere.visual = g.trimesh.visual.TextureVisuals(
         uv=None, material=g.trimesh.visual.material.empty_material()
     )
-    output = sphere.export("sphere.obj")
+    with g.TemporaryDirectory() as d:
+        output = sphere.export(g.os.path.join(d, "sphere.obj"))
     assert "usemtl" in output
 
 

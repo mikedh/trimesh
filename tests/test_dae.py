@@ -90,6 +90,16 @@ class DAETest(g.unittest.TestCase):
         # this will compare everything in `material._data`
         assert hash(m.visual.material) == hash(r.visual.material)
 
+        # roughness including a perfect mirror should survive a roundtrip
+        for roughness in [0.0, 0.05, 0.5, 1.0]:
+            m.visual.material.roughnessFactor = roughness
+            rs = g.trimesh.load(
+                file_obj=g.trimesh.util.wrap_as_stream(m.export(file_type="dae")),
+                file_type="dae",
+            )
+            r = next(iter(rs.geometry.values()))
+            assert g.np.isclose(r.visual.material.roughnessFactor, roughness, atol=1e-6)
+
     def test_invalid_shininess(self):
         s = g.get_mesh("cube_invalid_shininess.dae")
         assert len(s.geometry) == 1

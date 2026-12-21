@@ -45,8 +45,7 @@ class ExportTest(g.unittest.TestCase):
                     "dae",  # collada, no native importers
                     "collada",  # collada, no native importers
                     "msgpack",  # kind of flaky, but usually works
-                    "drc",
-                ]:  # DRC is not a lossless format
+                ]:
                     g.log.warning("no native loaders implemented for collada!")
                     continue
 

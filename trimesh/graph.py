@@ -946,6 +946,10 @@ def multigraph_paths(G, source: Hashable, cutoff: Integer | None = None):
     traversals : (n,) list of [(node, edge instance index), ] paths
       Traversals of the multigraph
     """
+    # a path in a cycle never reaches a leaf and grows until `cutoff`
+    if not nx.is_directed_acyclic_graph(G):
+        raise ValueError("graph contains a cycle!")
+
     if cutoff is None:
         cutoff = (len(G.edges()) * len(G.nodes())) + 1
 

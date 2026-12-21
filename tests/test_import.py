@@ -5,6 +5,8 @@ test_import.py
 Make sure trimesh is importing right.
 """
 
+import subprocess
+import sys
 import unittest
 
 
@@ -26,6 +28,19 @@ class ImportTests(unittest.TestCase):
 
         # do a very basic operation
         assert trimesh.creation.icosphere().is_volume
+
+        # searching `PATH` for executables takes seconds on Windows
+        # so importing trimesh should never call `shutil.which`
+        code = "; ".join(
+            [
+                "import shutil",
+                "shutil.which = None",
+                "import trimesh",
+                "trimesh.boolean._engines[None]",
+                "trimesh.exchange.binvox.Binvoxer",
+            ]
+        )
+        subprocess.check_call([sys.executable, "-c", code])
 
 
 if __name__ == "__main__":

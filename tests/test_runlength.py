@@ -42,6 +42,9 @@ class RleTest(g.unittest.TestCase):
         v0, l0 = rl.merge_rle_lengths(v0, l0)
         np.testing.assert_equal(v0, v1)
         np.testing.assert_equal(l0, l1)
+        # narrow counts should not overflow when merged
+        v0, l0 = rl.merge_rle_lengths([5, 5], np.array([200, 200], dtype=np.uint8))
+        np.testing.assert_equal(l0, [400])
 
     def test_split_long_rle_lengths(self):
         v0, l0 = [5], [300]
@@ -68,6 +71,8 @@ class RleTest(g.unittest.TestCase):
         np.testing.assert_equal(rl.rle_to_brle([0, 5, 0, 3, 1, 10]), [8, 10])
         np.testing.assert_equal(rl.rle_to_brle([1, 5, 0, 3, 1, 10]), [0, 5, 3, 10])
         np.testing.assert_equal(rl.rle_to_brle([1, 5, 0, 2]), [0, 5, 2, 0])
+        rle = np.array([1, 200, 1, 200], dtype=np.uint8)
+        np.testing.assert_equal(rl.rle_to_brle(rle), [0, 400])
 
     def test_rle_to_dense(self):
         np.testing.assert_equal(rl.rle_to_dense([5, 3, 4, 10]), [5] * 3 + [4] * 10)
@@ -103,6 +108,8 @@ class RleTest(g.unittest.TestCase):
         np.testing.assert_equal(rl.merge_brle_lengths([10, 0, 10, 2]), [20, 2])
         np.testing.assert_equal(rl.merge_brle_lengths([10, 1, 10, 2]), [10, 1, 10, 2])
         np.testing.assert_equal(rl.merge_brle_lengths([0, 10, 2, 3]), [0, 10, 2, 3])
+        brle = np.array([200, 0, 200, 3], dtype=np.uint8)
+        np.testing.assert_equal(rl.merge_brle_lengths(brle), [400, 3])
 
     def test_split_long_brle_lengths(self):
         np.testing.assert_equal(
@@ -155,6 +162,9 @@ class RleTest(g.unittest.TestCase):
             ),
             [False] * 300 + [True] * 200 + [False] * 1000,
         )
+        np.testing.assert_equal(
+            rl.brle_to_dense([2, 3, 1, 0], vals=[7, 9]), [7, 7, 9, 9, 9, 7]
+        )
 
     def test_brle_length(self):
         enc = random_brle_encoding(dtype=np.int64)
@@ -186,6 +196,12 @@ class RleTest(g.unittest.TestCase):
             ([0, 5, 1, 3, 0, 10, 0, 5], [1, 3], (5, 15)),
             ([0, 5, 0, 3, 1, 3, 0, 10, 0, 5], [1, 3], (8, 15)),
             ([1, 3], [1, 3], (0, 0)),
+            # narrow counts should not overflow when summed
+            (
+                np.array([0, 200, 0, 200, 1, 3, 0, 200, 0, 200], np.uint8),
+                [1, 3],
+                (400, 400),
+            ),
         ):
             actual_rle, actual_padding = rl.rle_strip(rle_data)
             np.testing.assert_equal(actual_rle, expected_rle)
@@ -200,6 +216,7 @@ class RleTest(g.unittest.TestCase):
             ([5, 3, 10, 0, 5], [0, 3], (5, 15)),
             ([5, 0, 3, 3, 10, 0, 5], [0, 3], (8, 15)),
             ([0, 3], [0, 3], (0, 0)),
+            (np.array([200, 0, 200, 3, 200, 0, 200], np.uint8), [0, 3], (400, 400)),
         ):
             actual_brle, actual_padding = rl.brle_strip(brle_data)
             np.testing.assert_equal(actual_brle, expected_brle)

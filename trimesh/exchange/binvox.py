@@ -16,11 +16,23 @@ import numpy as np
 
 from .. import util
 from ..base import Trimesh
-from ..typed import ShapeLike
+from ..typed import Any, ShapeLike
 from ..util import comment_strip, decode_text
 
-# find the executable for binvox in PATH
-binvox_encoder = util.which("binvox")
+# found when used by `__getattr__` rather than on import
+binvox_encoder: str | None
+
+
+def __getattr__(name: str) -> Any:
+    """
+    Search for `binvox` when `binvox_encoder` is used rather
+    than on import as searching `PATH` is slow on Windows.
+    """
+    if name == "binvox_encoder":
+        return util.which("binvox")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 Binvox = collections.namedtuple("Binvox", ["rle_data", "shape", "translate", "scale"])
 
 
@@ -210,7 +222,6 @@ def voxel_from_binvox(
     result : VoxelGrid
       Loaded voxels
     """
-    # shape must be uniform else scale is ambiguous
     from .. import transformations
     from ..voxel import encoding as enc
     from ..voxel.base import VoxelGrid
@@ -223,8 +234,9 @@ def voxel_from_binvox(
 
     # translate = np.asanyarray(translate) * scale)
     # translate = [0, 0, 0]
+    # binvox has one `scale` which is the length of the longest axis
     transform = transformations.scale_and_translate(
-        scale=scale / (np.array(shape) - 1), translate=translate
+        scale=scale / (np.max(shape) - 1), translate=translate
     )
 
     if axis_order == "xzy":
@@ -292,13 +304,13 @@ def export_binvox(voxel, axis_order="xzy"):
       Representation according to binvox spec
     """
     translate = voxel.translation
-    scale = voxel.scale * (np.array(voxel.shape) - 1)
+    scale = voxel.scale
     (neg_scale,) = np.where(scale < 0)
     encoding = voxel.encoding.flip(neg_scale)
     scale = np.abs(scale)
     if not util.allclose(scale[0], scale[1:], 1e-6 * scale[0] + 1e-8):
         raise ValueError("Can only export binvox with uniform scale")
-    scale = scale[0]
+    scale = scale[0] * (np.max(voxel.shape) - 1)
     if axis_order == "xzy":
         encoding = encoding.transpose((0, 2, 1))
     elif axis_order != "xyz":
@@ -440,7 +452,7 @@ class Binvoxer:
           executable called `binvox` on your `PATH`.
         """
         if binvox_path is None:
-            encoder = binvox_encoder
+            encoder = util.which("binvox")
         else:
             encoder = binvox_path
 

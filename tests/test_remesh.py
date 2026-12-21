@@ -209,6 +209,34 @@ class SubDivideTest(g.unittest.TestCase):
             bottom_vrts[:, 1].mean(), sub_bottom_vrts[:, 1].mean(), atol=1e-5
         )
 
+        # boundary vertices only weight neighbors along boundary edges
+        # so subdividing should commute with any affine transform
+        affine = g.np.array([[2.0, 1, 0, 10], [0, 3, 1, 20], [1, 0, 1, 30], [0, 0, 0, 1]])
+        square = g.np.array([[0.0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]])
+        tube = g.trimesh.creation.cylinder(radius=1, height=2, sections=8)
+        tube.update_faces(g.np.abs(tube.face_normals[:, 2]) < 0.5)
+        tube.remove_unreferenced_vertices()
+        # a bowtie has a vertex on two boundary loops
+        bowtie = g.np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]])
+        diagonals = g.np.array([[[0, 1, 2], [0, 2, 3]], [[0, 1, 3], [1, 2, 3]]])
+        cases = [(square, f) for f in diagonals]
+        cases += [
+            (tube.vertices, tube.faces),
+            (bowtie, g.np.array([[0, 1, 2], [0, 3, 4]])),
+        ]
+        for vertices, faces in cases:
+            sub, _ = g.trimesh.remesh.subdivide_loop(vertices, faces)
+            moved, _ = g.trimesh.remesh.subdivide_loop(
+                g.trimesh.transform_points(vertices, affine), faces
+            )
+            assert g.np.allclose(moved, g.trimesh.transform_points(sub, affine))
+
+        # every corner of the square is on the boundary for either diagonal
+        neighbors = g.np.roll(square, 1, axis=0) + g.np.roll(square, -1, axis=0)
+        for faces in diagonals:
+            sub, _ = g.trimesh.remesh.subdivide_loop(square, faces)
+            assert g.np.allclose(sub[:4], 0.75 * square + neighbors / 8)
+
     def test_uv(self):
         # get a mesh with texture
         m = g.get_mesh("fuze.obj")
