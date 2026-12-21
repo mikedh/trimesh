@@ -1,4 +1,4 @@
-from collections import defaultdict
+from collections import Counter
 
 import numpy as np
 
@@ -6,6 +6,7 @@ from ... import grouping, resources, util
 from ... import transformations as tf
 from ...constants import log
 from ...constants import tol_path as tol
+from ...typed import NDArray
 from ...util import multi_dict
 from ..arc import to_threepoint
 from ..entities import Arc, BSpline, Line, Text
@@ -50,6 +51,10 @@ XRECORD_MAX_LINE = 200
 # the maximum index of XRECORDS
 XRECORD_MAX_INDEX = 368
 
+# entity types loaded as nothing without a warning: markers, annotation
+# drawn from anonymous blocks, paper space, and section bookkeeping
+DXF_SKIPPED = {"DIMENSION", "ENDBLK", "POINT", "VIEWPORT"}
+
 
 def load_dxf(file_obj, **kwargs):
     """
@@ -70,27 +75,19 @@ def load_dxf(file_obj, **kwargs):
     # we are removing all whitespace then splitting with the
     # splitlines function which uses the universal newline method
     raw = file_obj.read()
-    # if we've been passed bytes
-    if hasattr(raw, "decode"):
-        # search for the sentinel string indicating binary DXF
-        # do it by encoding sentinel to bytes and subset searching
-        if raw[:22].find(b"AutoCAD Binary DXF") != -1:
-            # no converter to ASCII DXF available
-            raise NotImplementedError("Binary DXF is not supported!")
-        else:
-            # we've been passed bytes that don't have the
-            # header for binary DXF so try decoding as UTF-8
+    # the sentinel string at the start of a binary DXF
+    if hasattr(raw, "decode") and raw[:22].find(b"AutoCAD Binary DXF") != -1:
+        # values are already numbers or strings
+        blob = binary_to_blob(raw)
+    else:
+        # we've been passed bytes that don't have the
+        # header for binary DXF so try decoding as UTF-8
+        if hasattr(raw, "decode"):
             raw = raw.decode("utf-8", errors="ignore")
-
-    # remove trailing whitespace
-    raw = str(raw).strip()
-    # without any spaces and in upper case
-    cleaned = raw.replace(" ", "").strip().upper()
-
-    # blob with spaces and original case
-    blob_raw = np.array(str.splitlines(raw)).reshape((-1, 2))
-    # if this reshape fails, it means the DXF is malformed
-    blob = np.array(str.splitlines(cleaned)).reshape((-1, 2))
+        # group codes are padded with spaces and values keep their case
+        lines = [line.strip() for line in str(raw).strip().splitlines()]
+        # if this reshape fails, it means the DXF is malformed
+        blob = np.array(lines).reshape((-1, 2))
 
     # get the section which contains the header in the DXF file
     endsec = np.nonzero(blob[:, 1] == "ENDSEC")[0]
@@ -143,32 +140,18 @@ def load_dxf(file_obj, **kwargs):
     entity_start = np.nonzero(blob[:, 1] == "ENTITIES")[0][0]
     entity_end = endsec[np.searchsorted(endsec, entity_start)]
 
-    blocks = None
-    check_entity = blob[entity_start:entity_end][:, 1]
-    # only load blocks if an entity references them via an INSERT
-    if "INSERT" in check_entity or "BLOCK" in check_entity:
-        try:
-            # which part of the raw file contains blocks
-            block_start = np.nonzero(blob[:, 1] == "BLOCKS")[0][0]
-            block_end = endsec[np.searchsorted(endsec, block_start)]
-
-            blob_block = blob[block_start:block_end]
-            blob_block_raw = blob_raw[block_start:block_end]
-            block_infl = np.nonzero((blob_block == ["0", "BLOCK"]).all(axis=1))[0]
-
-            # collect the tags of each block by name: they are converted when
-            # first inserted so blocks can reference each other in any order
-            blocks = {}
-            for index in np.array_split(np.arange(len(blob_block)), block_infl)[1:]:
-                name = blob_block_raw[index][blob_block[index, 0] == "2"][0, 1]
-                blocks[name] = {"blob": blob_block[index], "raw": blob_block_raw[index]}
-        except BaseException:
-            log.error("failed to parse blocks!", exc_info=True)
+    # collect the tags of each block by name: they are converted when
+    # first inserted so blocks can reference each other in any order
+    blocks = {}
+    block_start = np.nonzero(blob[:, 1] == "BLOCKS")[0]
+    if len(block_start) > 0:
+        section = blob[block_start[0] : endsec[np.searchsorted(endsec, block_start[0])]]
+        inflection = np.nonzero((section == ["0", "BLOCK"]).all(axis=1))[0]
+        for block in np.array_split(section, inflection)[1:]:
+            blocks[block[block[:, 0] == "2"][0, 1]] = {"blob": block}
 
     # actually load referenced entities
-    vertices, entities = convert_entities(
-        blob[entity_start:entity_end], blob_raw[entity_start:entity_end], blocks=blocks
-    )
+    vertices, entities = convert_entities(blob[entity_start:entity_end], blocks=blocks)
 
     # return result as kwargs for trimesh.path.Path2D constructor
     result = {"vertices": vertices, "entities": entities, "metadata": metadata}
@@ -176,27 +159,100 @@ def load_dxf(file_obj, **kwargs):
     return result
 
 
-def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
+def binary_to_blob(raw: bytes) -> NDArray:
+    """
+    Read the group codes and values of a binary DXF.
+
+    Parameters
+    ------------
+    raw
+      Binary DXF including the 22 byte sentinel.
+
+    Returns
+    ----------
+    blob : (n, 2)
+      Group codes as strings and values as numbers or strings.
+    """
+    # the `numpy` format of each group code value, see `sources` in the JSON
+    ranges = resources.get_json("dxf_binary_codes.json")["ranges"]
+    # the size of each value: a binary chunk is -1 and a string is missing
+    sizes = {
+        code: -1 if kind == "chunk" else np.dtype(kind).itemsize
+        for first, last, kind in ranges
+        for code in range(first, last + 1)
+    }
+
+    # after the 22 byte sentinel group codes are 2 bytes but 1 byte before
+    # R13, which the first record shows: code 0 then the string `SECTION`
+    # R12 escapes extended data codes with a byte of 255 which isn't
+    # handled as real R12 exports we have don't contain any
+    width = 2 if raw[23] == 0 else 1
+    # the code, value offset and value size of every record
+    records = []
+    index = 22
+    # every record is at least one byte so this always ends
+    for _ in range(len(raw)):
+        code = int.from_bytes(raw[index : index + width], "little")
+        index += width
+        # strings have no size and run to the next null byte
+        size = sizes.get(code) or raw.index(b"\x00", index) + 1 - index
+        if size < 0:
+            # binary chunks are prefixed by a one byte length
+            size = raw[index] + 1
+        records.extend((code, index, size))
+        index += size
+        if index >= len(raw) or (code, raw[index - size : index]) == (0, b"EOF\x00"):
+            break
+    codes, offsets, lengths = np.array(records, dtype=np.int64).reshape((-1, 3)).T
+
+    # the format of every record where strings are empty
+    table = np.zeros(2 ** (8 * width), dtype="<U5")
+    for first, last, kind in ranges:
+        table[first : last + 1] = kind
+    kinds = table[codes]
+
+    # binary chunks are images and proxy graphics no loader reads
+    blob = np.full((len(codes), 2), "", dtype=object)
+    blob[:, 0] = np.arange(codes.max() + 1).astype(str).astype(object)[codes]
+    data = np.frombuffer(raw, dtype=np.uint8)
+    for kind in ("<?", "<d", "<h", "<i", "<q"):
+        mask = kinds == kind
+        blob[mask, 1] = (
+            data[offsets[mask, None] + np.arange(np.dtype(kind).itemsize)]
+            .view(kind)
+            .ravel()
+            .tolist()
+        )
+    # strings are null terminated so join them on null to decode at once
+    mask = kinds == ""
+    strings = b"\x00".join(
+        [
+            raw[o : o + s - 1]
+            for o, s in zip(offsets[mask].tolist(), lengths[mask].tolist())
+        ]
+    ).decode("utf-8", errors="ignore")
+    blob[mask, 1] = strings.split("\x00")
+    return blob
+
+
+def convert_entities(blob, blocks=None):
     """
     Convert a chunk of entities into trimesh entities.
 
     Parameters
     ------------
-    blob : (n, 2) str
-      Blob of entities uppercased
-    blob_raw : (n, 2) str
-      Blob of entities not uppercased
+    blob : (n, 2)
+      Group codes and values of the entities
     blocks : None or dict
       Tags of each block by name, converted when first inserted
-    return_name : bool
-      If True return the first '2' value
 
     Returns
     ----------
+    vertices : (m, 2) float
+      Vertices referenced by the entities
+    entities : (p,) trimesh.path.entities.Entity
+      Loaded entities
     """
-
-    if blob_raw is None:
-        blob_raw = blob
 
     def info(e):
         """
@@ -347,27 +403,19 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
         """
         # text with leading and trailing whitespace removed
         text = e["1"].strip()
-        # try getting optional height of text
-        try:
+        # the optional height of the text
+        height = None
+        if "40" in e:
             height = float(e["40"])
-        except BaseException:
-            height = None
-        try:
-            # rotation angle converted to radians
-            angle = np.radians(float(e["50"]))
-        except BaseException:
-            # otherwise no rotation
-            angle = 0.0
+        # rotation angle converted to radians
+        angle = np.radians(float(e.get("50", 0.0)))
         # origin point
         origin = np.array([e["10"], e["20"]], dtype=np.float64)
         # an origin-relative point (so transforms work)
         vector = origin + [np.cos(angle), np.sin(angle)]
-        # try to extract a (horizontal, vertical) text alignment
-        align = ["center", "center"]
-        try:
-            align[0] = ["left", "center", "right"][int(e["72"])]
-        except BaseException:
-            pass
+        # the (horizontal, vertical) text alignment: 72 is 0 left, 1 center,
+        # 2 right, and 3-5 aligned, middle, or fit which are centered
+        align = [{0: "left", 2: "right"}.get(int(e.get("72", 1)), "center"), "center"]
         # append the entity
         entities.append(
             Text(
@@ -387,14 +435,6 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
         Convert an INSERT entity, which inserts a named group of
         entities (i.e. a "BLOCK") at a specific location.
         """
-        if blocks is None:
-            return
-
-        # name of block to insert
-        name = e["2"]
-        # if we haven't loaded the block skip
-        if name not in blocks:
-            return
         # angle to rotate the block by
         angle = float(e.get("50", 0.0))
         # the insertion point of the block
@@ -402,7 +442,7 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
         # what to scale the block by
         scale = np.array([e.get("41", 1.0), e.get("42", 1.0)], dtype=np.float64)
 
-        block = blocks[name]
+        block = blocks[e["2"]]
         if "entities" not in block:
             # empty until converted so a cyclic reference inserts nothing
             block["vertices"], block["entities"] = np.zeros((0, 2)), []
@@ -410,7 +450,7 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
             first = np.nonzero(block["blob"][:, 0] == "0")[0][1]
             header = dict(block["blob"][:first])
             converted, block["entities"] = convert_entities(
-                block["blob"][first:], block["raw"][first:], blocks=blocks
+                block["blob"][first:], blocks=blocks
             )
             # hold the vertices relative to the base point of the block
             block["vertices"] = converted.reshape((-1, 2)) - np.array(
@@ -443,7 +483,38 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
             )
         )
 
-    # find the start points of entities
+    def convert_seqend(e):
+        """
+        Convert the POLYLINE and VERTEX entities a SEQEND ends.
+        """
+        nonlocal polyline
+        # a SEQEND also ends the attributes of an INSERT
+        if polyline is None:
+            return
+        # the POLYLINE header then its VERTEX entities
+        head, *vertex = polyline
+        polyline = None
+        lines = np.array([[v["10"], v["20"]] for v in vertex], dtype=np.float64)
+        # the first bit of the flag is closed
+        is_closed = bool(int(head.get("70", 0)) & 1)
+        if is_closed:
+            lines = np.vstack((lines, lines[:1]))
+        # the bulge of the segment after each vertex where zero is straight
+        cv, ce = bulge_to_arcs(
+            lines=lines,
+            bulge=[v.get("42", 0.0) for v in vertex],
+            bulge_idx=np.arange(1, len(vertex) + 1),
+            is_closed=is_closed,
+        )
+        for i in ce:
+            # offset entities by existing vertices
+            i.points += len(vertices)
+        entities.extend(ce)
+        # a 2D polyline is in the OCS like LWPOLYLINE
+        if float(head.get("230", 1)) < 0:
+            cv = cv * [-1, 1]
+        vertices.extend(cv)
+
     # DXF object to trimesh object converters
     loaders = {
         "LINE": (dict, convert_line),
@@ -452,7 +523,8 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
         "CIRCLE": (dict, convert_circle),
         "SPLINE": (multi_dict, convert_bspline),
         "INSERT": (dict, convert_insert),
-        "BLOCK": (dict, convert_insert),
+        "TEXT": (dict, convert_text),
+        "SEQEND": (dict, convert_seqend),
     }
 
     # store loaded vertices
@@ -465,96 +537,37 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
     # chunks of entities are divided by group-code-0
     inflection = np.nonzero(blob[:, 0] == "0")[0]
 
-    unsupported = defaultdict(lambda: 0)
+    unsupported = Counter()
 
     # loop through chunks of entity information
-    for index in np.array_split(np.arange(len(blob)), inflection):
-        # if there is only a header continue
-        if len(index) < 1:
-            continue
-        # chunk will be an (n, 2) array of (group code, data) pairs
-        chunk = blob[index]
+    for chunk in np.array_split(blob, inflection)[1:]:
         # the string representing entity type
         entity_type = chunk[0][1]
         # vertices before this entity, to mirror any it adds
         start = len(vertices)
-
-        # if we are referencing a block or insert by name make
-        # sure the name key is in the original case vs upper-case
-        if entity_type in ("BLOCK", "INSERT"):
-            try:
-                index_name = next(i for i, v in enumerate(chunk) if v[0] == "2")
-                chunk[index_name][1] = blob_raw[index][index_name][1]
-            except StopIteration:
-                pass
-
         # special case old- style polyline entities
         if entity_type == "POLYLINE":
             polyline = [dict(chunk)]
         # if we are collecting vertex entities
         elif polyline is not None and entity_type == "VERTEX":
             polyline.append(dict(chunk))
-        # the end of a polyline
-        elif polyline is not None and entity_type == "SEQEND":
-            # pull the geometry information for the entity
-            lines = np.array([[i["10"], i["20"]] for i in polyline[1:]], dtype=np.float64)
-
-            is_closed = False
-            # check for a closed flag on the polyline
-            if "70" in polyline[0]:
-                # flag is bit- coded integer
-                flag = int(polyline[0]["70"])
-                # first bit represents closed
-                is_closed = bool(flag & 1)
-                if is_closed:
-                    lines = np.vstack((lines, lines[:1]))
-
-            # get the index of each bulged vertices
-            bulge_idx = np.array(
-                [i for i, e in enumerate(polyline) if "42" in e], dtype=np.int64
-            )
-            # get the actual bulge value
-            bulge = np.array(
-                [float(e["42"]) for i, e in enumerate(polyline) if "42" in e],
-                dtype=np.float64,
-            )
-            # convert bulge to new entities
-            cv, ce = bulge_to_arcs(
-                lines=lines, bulge=bulge, bulge_idx=bulge_idx, is_closed=is_closed
-            )
-            for i in ce:
-                # offset entities by existing vertices
-                i.points += len(vertices)
-            vertices.extend(cv)
-            entities.extend(ce)
-            # a 2D polyline is in the OCS like LWPOLYLINE
-            if float(polyline[0].get("230", 1)) < 0:
-                vertices[start:] = np.reshape(vertices[start:], (-1, 2)) * [-1, 1]
-            # we no longer have an active polyline
-            polyline = None
-        elif entity_type == "TEXT":
-            # text entities need spaces preserved so take
-            # group codes from clean representation (0- column)
-            # and data from the raw representation (1- column)
-            chunk_raw = blob_raw[index]
-            # if we didn't use clean group codes we wouldn't
-            # be able to access them by key as whitespace
-            # is random and crazy, like: '  1 '
-            chunk_raw[:, 0] = blob[index][:, 0]
-            try:
-                convert_text(dict(chunk_raw))
-            except BaseException:
-                log.debug("failed to load text entity!", exc_info=True)
         # if the entity contains all relevant data we can
         # cleanly load it from inside a single function
         elif entity_type in loaders:
-            # the chunker converts an (n,2) list into a dict
-            chunker, loader = loaders[entity_type]
-            # convert data to dict
-            entity_data = chunker(chunk)
-            # append data to the lists we're collecting
-            loader(entity_data)
-        elif entity_type != "ENTITIES":
+            # entities before this one, to discard any a failure adds
+            count = len(entities)
+            try:
+                # the chunker converts an (n,2) list into a dict
+                chunker, loader = loaders[entity_type]
+                loader(chunker(chunk))
+            except Exception:
+                if tol.strict:
+                    raise
+                # one bad entity shouldn't lose the rest of the drawing
+                log.warning(f"failed to load DXF {entity_type}", exc_info=True)
+                del vertices[start:]
+                del entities[count:]
+        elif entity_type not in DXF_SKIPPED:
             unsupported[entity_type] += 1
         # these are in the OCS: an extrusion with negative Z mirrors X
         if entity_type in ("ARC", "CIRCLE", "INSERT", "LWPOLYLINE", "TEXT") and any(
@@ -562,17 +575,13 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
         ):
             vertices[start:] = np.reshape(vertices[start:], (-1, 2)) * [-1, 1]
     if len(unsupported) > 0:
-        log.debug(
-            "skipping dxf entities: {}".format(
+        log.warning(
+            "skipping DXF entities: {}".format(
                 ", ".join(f"{k}: {v}" for k, v in unsupported.items())
             )
         )
     # stack vertices into single array
     vertices = util.vstack_empty(vertices).astype(np.float64)
-    if return_name:
-        name = blob_raw[blob[:, 0] == "2"][0][1]
-        return vertices, entities, name
-
     return vertices, entities
 
 
@@ -986,13 +995,16 @@ def get_key(blob, field, code):
         line = blob[np.nonzero(blob[:, 1] == field)[0][0] + 1]
     except IndexError:
         return None
-    if line[0] == code:
-        try:
-            return int(line[1])
-        except ValueError:
-            return line[1]
-    else:
+    if line[0] != code:
         return None
+    # a binary DXF stores numbers and an ASCII DXF stores strings
+    try:
+        value = float(line[1])
+    except ValueError:
+        return line[1]
+    if value.is_integer():
+        return int(value)
+    return value
 
 
 # store the loaders we have available
