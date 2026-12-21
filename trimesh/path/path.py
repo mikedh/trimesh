@@ -563,6 +563,7 @@ class Path(parent.Geometry):
             digits = util.decimal_to_digits(tol.merge * self.scale, min_digits=1)
 
         unique, inverse = grouping.unique_rows(self.vertices, digits=digits)
+        unique, inverse = self._refine_arc_merges(unique, inverse, digits)
         self.vertices = self.vertices[unique]
         self.vertex_attributes = {
             key: np.array(value)[unique] for key, value in self.vertex_attributes.items()
@@ -589,8 +590,8 @@ class Path(parent.Geometry):
                 elif len(points) < 2:
                     # lines need two or more vertices
                     entities_ok[index] = False
-            elif kind == "Arc" and len(points) != 3:
-                # three point arcs need three points
+            elif kind == "Arc" and (len(points) != 3 or points[0] == points[-1]):
+                # three point arcs need three distinct points
                 entities_ok[index] = False
 
             # store points in entity
@@ -598,6 +599,66 @@ class Path(parent.Geometry):
 
         # remove degenerate entities
         self.entities = self.entities[entities_ok]
+
+    def _refine_arc_merges(self, unique, inverse, digits):
+        """
+        Split coarse merge buckets that would collapse distinct control points
+        of the same Arc while preserving connectivity with other entities.
+        """
+        arc_pts = [
+            e.points for e in self.entities if type(e) is Arc and len(e.points) == 3
+        ]
+        if len(arc_pts) == 0:
+            return unique, inverse
+
+        arc_pts = np.asarray(arc_pts, dtype=np.int64)
+        mapped = inverse[arc_pts]
+        pair_a, pair_b = [0, 1, 2], [1, 2, 0]
+        pair_eq = mapped[:, pair_a] == mapped[:, pair_b]
+        if not pair_eq.any():
+            return unique, inverse
+
+        # only protect arcs whose original control points are all distinct
+        collided = pair_eq.any(axis=1)
+        v = self.vertices[arc_pts[collided]]
+        diffs = np.abs(v[:, pair_a] - v[:, pair_b])
+        valid = (diffs**2).sum(axis=2).min(axis=1) > tol.zero**2
+        if not valid.any():
+            return unique, inverse
+
+        c_eq = pair_eq[collided][valid]
+        c_buckets = mapped[collided][valid][:, pair_a][c_eq]
+        c_gaps = diffs[valid][c_eq].max(axis=1)
+
+        # finest coordinate gap needed inside each colliding coarse bucket
+        bucket_gap = np.full(len(unique), np.inf, dtype=np.float64)
+        np.minimum.at(bucket_gap, c_buckets, c_gaps)
+        bad_buckets = np.isfinite(bucket_gap)
+
+        # re-hash only vertices in colliding buckets relative to their bucket
+        # representative so large coordinates cannot overflow int64
+        bad_idx = np.nonzero(bad_buckets[inverse])[0]
+        bad_coarse = inverse[bad_idx]
+        local = self.vertices[bad_idx] - self.vertices[unique[bad_coarse]]
+        fine_digits = np.clip(
+            np.ceil(-np.log10(bucket_gap[bad_coarse])) + 1,
+            digits + 1,
+            digits + 14,
+        ).astype(np.int64)
+        scaled = np.round(local * (10.0 ** fine_digits[:, None]) - 1e-6).astype(np.int64)
+        sub_unique, sub_inverse = grouping.unique_rows(
+            np.column_stack((bad_coarse, scaled))
+        )
+
+        good_buckets = ~bad_buckets
+        n_good = int(good_buckets.sum())
+        remap = np.zeros(len(unique), dtype=inverse.dtype)
+        remap[good_buckets] = np.arange(n_good, dtype=inverse.dtype)
+
+        new_inverse = remap[inverse]
+        new_inverse[bad_idx] = n_good + sub_inverse
+        new_unique = np.concatenate((unique[good_buckets], bad_idx[sub_unique]))
+        return new_unique, new_inverse
 
     def replace_vertex_references(self, mask):
         """
