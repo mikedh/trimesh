@@ -112,5 +112,34 @@ def test_extrude_mid_plane():
         assert g.np.allclose(translate, center)
 
 
+@g.pytest.mark.parametrize("mid_plane", [False, True])
+@g.pytest.mark.parametrize("height", [10.0, -10.0])
+def test_extrude_obb(height, mid_plane):
+    # a rectangle that isn't centered at the origin
+    polygon = g.Polygon([[1, 2], [4, 2], [4, 7], [1, 7]])
+    for matrix in g.random_transforms(10):
+        e = g.trimesh.primitives.Extrusion(
+            polygon=polygon, height=height, transform=matrix, mid_plane=mid_plane
+        )
+        # where should the center of the extrusion be
+        center = [[2.5, 4.5, 0.0 if mid_plane else height / 2.0]]
+        center = g.trimesh.transform_points(center, matrix)[0]
+
+        # buffering should grow the same solid from the same center
+        for distance in [0.0, 0.5, -0.5]:
+            b = e.buffer(distance) if distance else e
+            assert g.np.allclose(b.center_mass, center)
+
+            # in the OBB frame the vertices should *exactly* fill the extents
+            box = b.bounding_box_oriented.primitive
+            points = g.trimesh.transform_points(
+                b.vertices, g.np.linalg.inv(box.transform)
+            )
+            half = box.extents / 2.0
+            assert g.np.allclose([points.min(axis=0), points.max(axis=0)], [-half, half])
+            expected = g.np.add([3, 5, 10], 2 * distance)
+            assert g.np.allclose(g.np.sort(box.extents), expected)
+
+
 if __name__ == "__main__":
     test_extrusion()
