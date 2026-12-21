@@ -1065,7 +1065,7 @@ def interpolate(
     return rgba
 
 
-def uv_to_color(uv, image) -> NDArray[np.uint8]:
+def uv_to_color(uv, image) -> NDArray[np.uint8] | None:
     """
     Get the color in a texture image.
 
@@ -1078,8 +1078,8 @@ def uv_to_color(uv, image) -> NDArray[np.uint8]:
 
     Returns
     ----------
-    colors : (n, 4) uint4
-      RGBA color at each of the UV coordinates
+    colors : (n, 4) uint8 or None
+      RGBA color at each UV coordinate, or None if uv or image is missing
     """
     if image is None or uv is None:
         return None
