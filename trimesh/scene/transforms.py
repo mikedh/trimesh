@@ -60,6 +60,9 @@ class SceneGraph:
         """
         Update a transform in the tree.
 
+        The supplied transform maps point coordinates
+        from frame_to into frame_from.
+
         Parameters
         ------------
         frame_from : Hashable | None
@@ -104,7 +107,10 @@ class SceneGraph:
         self, frame_to: Hashable, frame_from: Hashable | None = None
     ) -> tuple[NDArray2D[np.float64], Hashable | None]:
         """
-        Get the transform from one frame to another.
+        Get the transform expressing frame_to in frame_from.
+
+        The returned matrix maps homogeneous point coordinates
+        from frame_to into frame_from.
 
         Parameters
         ------------
