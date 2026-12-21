@@ -241,7 +241,8 @@ def extrude_polygon(
 
     if mid_plane:
         translation = np.eye(4)
-        translation[2, 3] = abs(float(height)) / -2.0
+        # height is signed so a negative extrusion moves up
+        translation[2, 3] = float(height) / -2.0
         if transform is None:
             transform = translation
         else:
