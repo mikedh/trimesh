@@ -32,6 +32,8 @@ except BaseException as E:
 _data = get_json("creation.json")
 # check available triangulation engines without importing them
 _engines = [
+    ("trimkit", util.has_module("trimkit")),
+    ("cdt", util.has_module("trimkit")),
     ("earcut", util.has_module("mapbox_earcut")),
     ("manifold", util.has_module("manifold3d")),
     ("triangle", util.has_module("triangle")),
@@ -596,7 +598,9 @@ def triangulate_polygon(
     triangle_args
         Passed to triangle.triangulate i.e: 'p', 'pq30', 'pY'="don't insert vert"
     engine
-      None or 'earcut' will use earcut, 'triangle' will use triangle
+      None picks the first installed of 'trimkit', 'earcut',
+      'manifold' and 'triangle', or pass one of them by name:
+      'cdt' is trimkit's constrained Delaunay triangulation
     force_vertices
       Many operations can't handle new vertices being inserted, so this will
       attempt to generate a triangulation without new vertices and raise a
@@ -619,7 +623,20 @@ def triangulate_polygon(
 
     vertices = None
 
-    if engine == "earcut":
+    if engine in ("trimkit", "cdt"):
+        from trimkit import TriangulateEngine, triangulate
+
+        # rings as shapely gives them, with the closing vertex
+        vertices, faces = triangulate(
+            np.array(polygon.exterior.coords, dtype=np.float64),
+            [np.array(i.coords, dtype=np.float64) for i in polygon.interiors],
+            engine={"trimkit": TriangulateEngine.EARCUT, "cdt": TriangulateEngine.CDT}[
+                engine
+            ],
+        )
+
+    elif engine == "earcut":
+        # mapbox_earcut fallback: delete with its deprecation
         from mapbox_earcut import triangulate_float64
 
         # get vertices as sequence where exterior
@@ -672,7 +689,7 @@ def triangulate_polygon(
 
     if vertices is None:
         log.warning(
-            "try running `pip install mapbox-earcut manifold3d`"
+            "try running `pip install trimkit` or `pip install mapbox-earcut manifold3d` "
             + "or `triangle`, `mapbox_earcut`, then explicitly pass:\n"
             + '`triangulate_polygon(*args, engine="triangle")`\n'
             + "to use the non-FSF-approved-license triangle engine"

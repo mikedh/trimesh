@@ -310,7 +310,7 @@ def test_triangulate():
     # make sure difference did what we think it should
     assert g.np.isclose(donut.area, bigger.area - smaller.area)
 
-    times = {"earcut": 0.0, "triangle": 0.0, "manifold": 0.0}
+    times = dict.fromkeys(existing_engines, 0.0)
     iterations = 10
     # get a polygon to benchmark times with including interiors
     bench = [bigger, smaller, donut]

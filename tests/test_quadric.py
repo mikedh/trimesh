@@ -5,23 +5,33 @@ except BaseException:
 
 
 def test_quadric_simplification():
-    if not g.trimesh.util.has_module("fast_simplification"):
+    if not (g.has_trimkit or g.trimesh.util.has_module("fast_simplification")):
         return
 
     m = g.get_mesh("rabbit.obj")
     assert len(m.faces) > 600
 
-    # should be about half as large
-    a = m.simplify_quadric_decimation(percent=0.5)
-    assert g.np.isclose(len(a.faces), len(m.faces) // 2, rtol=0.2)
+    # the faces asked for, and a surface that stays within an output
+    # edge of the input both ways: the symmetric Hausdorff distance
+    for kwargs, count in [
+        ({"percent": 0.5}, len(m.faces) // 2),
+        ({"face_count": 200}, 200),
+        ({"face_count": 60}, 60),
+    ]:
+        a = m.simplify_quadric_decimation(**kwargs)
+        assert len(a.faces) == count
+        hausdorff = max(
+            g.np.abs(g.trimesh.proximity.signed_distance(m, a.vertices)).max(),
+            g.np.abs(g.trimesh.proximity.signed_distance(a, m.vertices)).max(),
+        )
+        assert hausdorff <= a.edges_unique_length.mean()
 
-    # should have the requested number of faces
-    a = m.simplify_quadric_decimation(face_count=200)
-    assert len(a.faces) == 200
-
-    # see if aggression does anything
-    a = m.simplify_quadric_decimation(percent=0.25, aggression=5)
+    # see if aggression does anything, which `trimkit` ignores with a warning
+    with g.warnings.catch_warnings(record=True) as caught:
+        g.warnings.simplefilter("always")
+        a = m.simplify_quadric_decimation(percent=0.25, aggression=5)
     assert len(a.faces) > 0
+    assert any("aggression" in str(w.message) for w in caught) == g.has_trimkit
 
 
 def test_scene_skips_small_meshes():

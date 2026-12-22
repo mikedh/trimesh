@@ -22,10 +22,12 @@ import warnings
 import tempfile
 import unittest
 import threading
+import functools
 import itertools
 import contextlib
 import subprocess
 import collections
+import urllib.request
 import numpy as np
 import pytest
 
@@ -132,6 +134,41 @@ except BaseException as E:
 has_binvox = trimesh.exchange.binvox.binvox_encoder is not None
 if all_dependencies and not has_binvox:
     raise ValueError("missing binvox")
+
+
+# whether `trimkit` replaces the legacy bindings in this environment
+has_trimkit = trimesh.util.has_module("trimkit")
+
+
+def ray_scenes():
+    """
+    Every importable class with the API of `trimkit.RayScene`.
+    """
+    scenes = [trimesh.ray.ray_triangle.RayScene]
+    if has_trimkit:
+        from trimkit import RayScene
+
+        scenes.append(RayScene)
+    return scenes
+
+
+def ray_engines():
+    """
+    Every importable ray intersector and how close its hits
+    land: float64 engines to 1e-9, embree's float32 to 1e-4
+    both scaled to a unit box and as given.
+    """
+    engines = [
+        (functools.partial(trimesh.ray.parent.RayMesh, engine=scene), 1e-9)
+        for scene in ray_scenes()
+    ]
+    if trimesh.ray.has_embree:
+        # embreex fallback: delete with its deprecation
+        embree = trimesh.ray.ray_pyembree.RayMeshIntersector
+        engines.append((embree, 1e-4))
+        engines.append((functools.partial(embree, scale_to_box=False), 1e-4))
+    return engines
+
 
 # Python version as a tuple, i.e. [3, 6]
 PY_VER = (sys.version_info.major, sys.version_info.minor)

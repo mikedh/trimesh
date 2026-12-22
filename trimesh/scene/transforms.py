@@ -7,7 +7,7 @@ import numpy as np
 from .. import caching, util
 from ..caching import hash_fast
 from ..transformations import fix_rigid, quaternion_matrix, rotation_matrix
-from ..typed import ArrayLike, Floating, Hashable, NDArray2D, Sequence
+from ..typed import ArrayLike, Floating, Hashable, NDArray, NDArray2D, Sequence
 
 # we compare to identity a lot
 _identity = np.eye(4)
@@ -485,6 +485,72 @@ class SceneGraph:
           Node names which have geometry associated
         """
         return [n for n, attr in self.transforms.node_data.items() if "geometry" in attr]
+
+    def instance_matrices(
+        self, geometry: Sequence[Hashable]
+    ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+        """
+        The world transform of every node in `nodes_geometry`, in its
+        order, and which of `geometry` it places: the instances
+        `trimkit.CollisionScene` and `trimkit.RayScene` take.
+
+        Parameters
+        ------------
+        geometry
+          Every geometry name the nodes place, i.e. `list(scene.geometry)`.
+
+        Returns
+        ------------
+        matrices : (k, 4, 4) float
+          Each node's transform from the base frame, as `get` returns it.
+        index : (k,) int
+          The position in `geometry` of each node's geometry.
+        """
+        # cleared with everything else in the cache when the graph changes
+        key = ("instance_matrices", self.base_frame, tuple(geometry))
+        if key in self._cache:
+            return self._cache[key]
+
+        forest = self.transforms
+        # the base frame first whether or not it has any edges
+        nodes = list(dict.fromkeys([self.base_frame, *forest.node_data]))
+        row = {node: index for index, node in enumerate(nodes)}
+        # every node's parent and the matrix from it, a root its own parent
+        up = [forest.parents.get(node, node) for node in nodes]
+        parent = np.array([row[node] for node in up], dtype=np.int64)
+        world = np.array(
+            [
+                forest.edge_data.get((u, v), {}).get("matrix", _identity)
+                for u, v in zip(up, nodes)
+            ],
+            dtype=np.float64,
+        ).reshape((-1, 4, 4))
+        # each pass doubles the depth every product spans so they
+        # all reach a root, whose matrix is the identity, in log2 passes
+        for _ in range(len(nodes).bit_length()):
+            world, parent = world[parent] @ world, parent[parent]
+
+        placed = np.array([row[node] for node in self.nodes_geometry], dtype=np.int64)
+        if (parent[placed] != parent[0]).any():
+            raise ValueError(f"No path from {self.base_frame} to every node!")
+        # from the root to each node, then from the base frame
+        matrices = np.linalg.inv(world[0]) @ world[placed]
+        if self.repair_rigid is not None:
+            matrices = fix_rigid(matrices, max_deviance=self.repair_rigid)
+
+        position = {name: index for index, name in enumerate(geometry)}
+        index = np.array(
+            [
+                position[forest.node_data[node]["geometry"]]
+                for node in self.nodes_geometry
+            ],
+            dtype=np.int64,
+        )
+        # shared by every query so an edit can't corrupt the cache
+        matrices.flags.writeable = False
+        index.flags.writeable = False
+        self._cache[key] = (matrices, index)
+        return self._cache[key]
 
     @caching.cache_decorator
     def geometry_nodes(self):

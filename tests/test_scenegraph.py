@@ -160,6 +160,11 @@ def test_scene_transform():
     # get a random rotation matrix
     T = next(g.random_transforms(1, translate=0.0))
 
+    # every node's world transform before the scene moves, against the
+    # geometry in reverse so positions can't line up by accident
+    names = list(scene.geometry)[::-1]
+    before = scene.graph.instance_matrices(names)[0]
+
     # apply it to both the mesh and the scene
     m.apply_transform(T)
     scene.apply_transform(T)
@@ -169,9 +174,58 @@ def test_scene_transform():
     # should have moved from original position
     assert not g.np.allclose(m.convex_hull.bounds, b)
 
+    # every geometry node's world transform in one array, and
+    # recomputed rather than stale after the scene moved
+    matrices, index = scene.graph.instance_matrices(names)
+    nodes = scene.graph.nodes_geometry
+    assert matrices.shape == (len(nodes), 4, 4)
+    for node, position, matrix in zip(nodes, index, matrices):
+        assert scene.graph[node][1] == names[position]
+        assert g.np.allclose(scene.graph[node][0], matrix)
+    assert g.np.allclose(T @ before, matrices)
+
+    # a deep random forest with identity and near-identity edges queried
+    # from base frames that are not its root, against the product of every
+    # stored edge along each node's path, inverted where walked backward
+    random = g.np.random.default_rng(0)
+    graph = g.trimesh.scene.transforms.SceneGraph()
+    frames = ["world"]
+    for i in range(300):
+        matrix = g.trimesh.transformations.random_rotation_matrix(random.random(3))
+        matrix[:3, 3] = random.random(3) * 100
+        if i % 7 == 0:
+            matrix = g.np.eye(4)
+        if i % 11 == 0:
+            matrix = g.np.eye(4)
+            matrix[:3, 3] = 5e-9
+        parent = frames[int(random.integers(max(0, len(frames) - 20), len(frames)))]
+        graph.update(f"n{i}", parent, matrix=matrix, geometry=f"g{i % 3}")
+        frames.append(f"n{i}")
+    names = ["g2", "g0", "g1"]
+    for base in ["world", "n150", "n299"]:
+        graph.base_frame = base
+        matrices, index = graph.instance_matrices(names)
+        assert not matrices.flags.writeable
+        expected = [graph[node] for node in graph.nodes_geometry]
+        assert [names[i] for i in index] == [e[1] for e in expected]
+        reference = []
+        for node in graph.nodes_geometry:
+            product = g.np.eye(4)
+            path = graph.transforms.shortest_path(base, node)
+            for u, v in g.itertools.pairwise(path):
+                if (u, v) in graph.transforms.edge_data:
+                    product = product @ graph.transforms.edge_data[(u, v)]["matrix"]
+                else:
+                    edge = graph.transforms.edge_data[(v, u)]["matrix"]
+                    product = product @ g.np.linalg.inv(edge)
+            reference.append(product)
+        reference = g.np.array(reference)
+        scale = g.np.abs(reference).max()
+        assert g.np.allclose(matrices, reference, rtol=0.0, atol=1e-12 * scale)
+
 
 def test_simplify():
-    if not g.trimesh.util.has_module("fast_simplification"):
+    if not (g.has_trimkit or g.trimesh.util.has_module("fast_simplification")):
         return
 
     # get a scene graph

@@ -220,6 +220,195 @@ def transform_to_matrices(transform: str) -> NDArray[np.float64]:
     return np.array(matrices, dtype=np.float64)
 
 
+def segments_to_entities(segments: NDArray, vertices: NDArray) -> tuple[list, NDArray]:
+    """
+    Entities for SVG path segments: a line continuing a line extends
+    it, arcs continuing about exactly one center are one arc, or one
+    closed circle when they end where they began, and a piece
+    of an ellipse is the circular arc through its start, middle and end.
+
+    Parameters
+    ------------
+    segments : (n,) SvgSegment
+      Rows indexing `vertices`.
+    vertices : (m, 2) float
+      The points the segments index.
+
+    Returns
+    ------------
+    entities : list
+      `Line`, `Bezier` and `Arc` entities.
+    vertices : (m, 2) float
+      The points the entities index: every conic's control
+      point replaced by the middle of its curve.
+    """
+    kinds, points = segments["kind"], segments["points"]
+    # a conic's middle is `(start + 2 * weight * control + end) / (2 + 2 * weight)`
+    conic = points[kinds == SvgKind.CONIC]
+    weight = segments["kind_data"][kinds == SvgKind.CONIC, :1]
+    vertices = vertices.copy()
+    vertices[conic[:, 1]] = (
+        vertices[conic[:, 0]]
+        + 2.0 * weight * vertices[conic[:, 1]]
+        + vertices[conic[:, 3]]
+    ) / (2.0 + 2.0 * weight)
+
+    arcs = kinds == SvgKind.ARC
+    center = segments["kind_data"]
+    # consecutive arcs continuing from each other about exactly one center
+    same = np.zeros(len(kinds), dtype=bool)
+    same[1:] = (
+        arcs[1:]
+        & arcs[:-1]
+        & (points[1:, 0] == points[:-1, 3])
+        & (center[1:] == center[:-1]).all(axis=1)
+    )
+    first = np.flatnonzero(arcs & ~same)
+    last = np.flatnonzero(arcs & ~np.append(same[1:], False))
+    # are one closed circle, its first arc, when they end where they began:
+    # by the vertex equality `Path2D.merge_vertices` will weld them with
+    start = vertices[points[first, 0]]
+    closed = (last > first) & (
+        np.linalg.norm(vertices[points[last, 3]] - start, axis=1)
+        <= tol.merge * np.linalg.norm(start - center[first], axis=1)
+    )
+    closes = np.zeros(len(kinds), dtype=bool)
+    closes[first[closed]] = True
+    # otherwise one arc from the first start, through the
+    # halfway point of the middle piece, to the last end
+    points = points.copy()
+    points[first[~closed], 1] = points[((first + last + 1) // 2)[~closed], 1]
+    points[first[~closed], 3] = points[last[~closed], 3]
+    keep = ~same
+    kinds, points, closes = kinds[keep], points[keep], closes[keep]
+
+    lines = kinds == SvgKind.LINE
+    starts = np.ones(len(kinds), dtype=bool)
+    starts[1:] = ~(lines[1:] & lines[:-1] & (points[1:, 0] == points[:-1, 3]))
+    starts = np.flatnonzero(starts)
+    entities = [
+        SVG_TYPES[kind](points=np.append(run[:, SVG_COLUMNS[kind]], run[-1, 3]))
+        for kind, run in zip(kinds[starts].tolist(), np.split(points, starts[1:]))
+    ]
+    for index in np.flatnonzero(closes[starts]):
+        entities[index].closed = True
+    return entities, vertices
+
+
+def entity_to_segments(entity, vertices: NDArray) -> tuple[NDArray, NDArray]:
+    """
+    SVG path segments for an entity, the inverse of `segments_to_entities`.
+    Arcs are pieces of at most 120 degrees so a closed circle is three, and
+    an entity with no SVG command is a polyline of its discrete points.
+
+    Parameters
+    ------------
+    entity : Entity
+      Entity to convert.
+    vertices : (n, 2) float
+      Vertices the entity references.
+
+    Returns
+    ------------
+    vertices : (m, 2) float
+      Vertices the segments index.
+    segments : (p,) SvgSegment
+      One row per drawing command.
+    """
+    chain = entity.points
+    if type(entity).__name__ == "Arc":
+        three = vertices[chain]
+        info = arc_center(three, return_normal=False, return_angle=True)
+        # counterclockwise when the middle point is left of the chord
+        first, second = three[1] - three[0], three[2] - three[0]
+        direction = np.sign(first[0] * second[1] - first[1] * second[0])
+        if entity.closed:
+            span, end = np.pi * 2.0, three[0]
+        else:
+            span, end = info.span, three[2]
+        count = int(np.ceil(span * 3.0 / (np.pi * 2.0)))
+        # every piece's start, halfway point and end
+        start = three[0] - info.center
+        angles = np.arctan2(start[1], start[0]) + direction * span * (
+            np.arange(2 * count + 1) / (2 * count)
+        )
+        circle = info.center + info.radius * np.column_stack(
+            (np.cos(angles), np.sin(angles))
+        )
+        # the entity's own endpoints exactly
+        circle[0], circle[-1] = three[0], end
+        vertices = circle
+        kind, chain = SvgKind.ARC, np.arange(2 * count + 1)
+    elif type(entity).__name__ == "Bezier" and len(chain) in (3, 4):
+        kind = {3: SvgKind.QUADRATIC, 4: SvgKind.CUBIC}[len(chain)]
+    elif type(entity).__name__ != "Line":
+        vertices = entity.discrete(vertices).reshape((-1, 2))
+        kind, chain = SvgKind.LINE, np.arange(len(vertices))
+    else:
+        kind = SvgKind.LINE
+
+    width = len(SVG_COLUMNS[kind])
+    # an entity with no points, like `Text`, writes nothing
+    segments = np.zeros(max(len(chain) - 1, 0) // width, dtype=SvgSegment)
+    segments["kind"] = kind
+    segments["points"] = -1
+    segments["points"][:, SVG_COLUMNS[kind]] = chain[:-1].reshape((-1, width))
+    segments["points"][:, 3] = chain[width::width]
+    if kind == SvgKind.ARC:
+        segments["kind_data"] = info.center
+    return vertices, segments
+
+
+def svg_paths_to_entities(paths: Iterable) -> dict:
+    """
+    Entities and vertices of every SVG path keyed by the trimesh
+    name of their geometry, parsed by trimkit and linked at once.
+
+    Parameters
+    -------------
+    paths : list of tuples
+      Containing (attrib, (3, 3) matrix)
+
+    Returns
+    -------------
+    geometry : dict
+      Keyed {name: (entities, (n, 2) float vertices)}
+    """
+    paths = [(attrib, matrix) for attrib, matrix in paths if len(attrib.get("d", "")) > 0]
+    if len(paths) == 0:
+        return {}
+    parsed = [svg_parse(attrib["d"]) for attrib, _ in paths]
+    sizes = np.array([len(v) for v, _ in parsed], dtype=np.int64)
+    segments = np.concatenate([s for _, s in parsed])
+    # every path's segments index its own vertices in the stack, so
+    # no segment links to one of another path
+    segments["points"] += np.repeat(
+        np.cumsum(sizes) - sizes, [len(s) for _, s in parsed]
+    ).reshape((-1, 1))
+    entities, vertices = segments_to_entities(segments, np.vstack([v for v, _ in parsed]))
+
+    # the path of every vertex and entity, each vertex moved by its matrix
+    vertex_path = np.repeat(np.arange(len(paths)), sizes)
+    entity_path = vertex_path[[entity.points[0] for entity in entities]].tolist()
+    matrices = np.array([matrix for _, matrix in paths])[vertex_path]
+    vertices = (matrices[:, :2, :2] @ vertices[:, :, None])[:, :, 0] + matrices[:, :2, 2]
+    metadata = [_attrib_metadata(attrib=attrib) for attrib, _ in paths]
+    for entity, path in zip(entities, entity_path):
+        entity.metadata.update(metadata[path])
+
+    # every geometry name with only its own vertices
+    names = [_decode(attrib.get(_ns + "name")) for attrib, _ in paths]
+    geometry = {}
+    for name in dict.fromkeys(names):
+        mask = np.array([other == name for other in names])[vertex_path]
+        index = np.cumsum(mask) - 1
+        chosen = [e for e, path in zip(entities, entity_path) if names[path] == name]
+        for entity in chosen:
+            entity.points = index[entity.points]
+        geometry[name] = (chosen, vertices[mask])
+    return geometry
+
+
 def _svg_path_convert(paths: Iterable, shapes: Iterable, force=None):
     """
     Convert an SVG path string into a Path2D object
@@ -298,6 +487,16 @@ def _svg_path_convert(paths: Iterable, shapes: Iterable, force=None):
     vertices = defaultdict(list)
     counts = defaultdict(lambda: 0)
 
+    if svg_parse is not None:
+        geometry = svg_paths_to_entities(paths)
+        for name, (path_entities, path_vertices) in geometry.items():
+            entities[name].extend(path_entities)
+            vertices[name].append(path_vertices)
+            counts[name] += len(path_vertices)
+        # svg.path fallback: delete with its deprecation
+        paths = []
+
+    # svg.path fallback: delete with its deprecation
     for attrib, matrix in paths:
         # the path string is stored under `d`
         path_string = attrib.get("d", "")
@@ -489,6 +688,12 @@ def _entities_to_str(entities, vertices, name=None, digits=None, only_layers=Non
     only_layers : set
       Only export these layers if passed
     """
+    # trimkit writes 17 significant digits, every double exactly,
+    # unless asked to round
+    exact = vertices.view(np.ndarray)
+    if digits is not None:
+        exact = np.round(exact, int(digits))
+
     if digits is None:
         digits = 13
 
@@ -562,8 +767,10 @@ def _entities_to_str(entities, vertices, name=None, digits=None, only_layers=Non
     for entity in entities:
         if only_layers is not None and entity.layer not in only_layers:
             continue
-        # check the class name of the entity
-        if entity.__class__.__name__ == "Arc":
+        if svg_string is not None:
+            path_string = svg_string(*entity_to_segments(entity, exact), digits=17)
+        # pre-trimkit export fallback: delete with its deprecation
+        elif entity.__class__.__name__ == "Arc":
             # export the exact version of the entity
             path_string = svg_arc(entity)
         else:
@@ -796,13 +1003,38 @@ def _decode(bag):
 _svg_loaders = {"svg": svg_to_path}
 
 try:
+    # trimkit parses and writes path data as numpy rows
+    from trimkit.exchange import SvgKind, SvgSegment, svg_parse, svg_string
+
+    # the entity each kind loads as, and the `points` columns it keeps
+    # before the end in column 3
+    SVG_TYPES = {
+        SvgKind.LINE: Line,
+        SvgKind.QUADRATIC: Bezier,
+        SvgKind.CUBIC: Bezier,
+        SvgKind.ARC: Arc,
+        SvgKind.CONIC: Arc,
+    }
+    SVG_COLUMNS = {
+        SvgKind.LINE: [0],
+        SvgKind.QUADRATIC: [0, 1],
+        SvgKind.CUBIC: [0, 1, 2],
+        SvgKind.ARC: [0, 1],
+        SvgKind.CONIC: [0, 1],
+    }
+except ImportError:
+    svg_parse = svg_string = None
+
+# svg.path fallback: delete with its deprecation
+try:
     # pip install svg.path
     from svg.path import parse_path
 except BaseException as E:
     # will re-raise the import exception when
     # someone tries to call `parse_path`
     parse_path = exceptions.ExceptionWrapper(E)
-    _svg_loaders["svg"] = parse_path
+    if svg_parse is None:
+        _svg_loaders["svg"] = parse_path
 
 try:
     from lxml import etree
