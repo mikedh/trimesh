@@ -115,6 +115,70 @@ class GraphTest(g.unittest.TestCase):
             mesh = g.get_mesh(name)
             assert len(mesh.faces) == len(mesh.smooth_shaded.faces)
 
+    def test_smooth_shade_crease(self):
+        # A folded sheet with a sharp central crease and smooth ends must
+        # split vertices across the crease even when sides connect at the ends.
+        x, y = g.np.meshgrid(g.np.arange(-2, 3.0), g.np.arange(-6, 7.0), indexing="ij")
+        a = (g.np.arange(4)[:, None] * 13 + g.np.arange(12)).ravel()
+        f = g.np.vstack([g.np.c_[a, a + 13, a + 14], g.np.c_[a, a + 14, a + 1]])
+
+        for z, facet_minarea in (
+            (3 * g.np.maximum(x, 0) * g.np.exp(-y * y / 4), None),
+            (3 * g.np.abs(x) * g.np.exp(-y * y / 4) + 0.1 * x * x, 10.0),
+        ):
+            m = g.trimesh.Trimesh(
+                g.np.c_[x.ravel(), y.ravel(), z.ravel()], f, process=False
+            )
+            s = g.trimesh.graph.smooth_shade(
+                m, angle=g.np.radians(40), facet_minarea=facet_minarea
+            )
+            assert len(s.faces) == len(m.faces)
+            origin = g.np.linalg.norm(s.vertices, axis=1) < 1e-8
+            assert origin.sum() == 2
+            assert g.np.dot(*s.vertex_normals[origin]) < g.np.cos(g.np.radians(40))
+            end = g.np.linalg.norm(s.vertices - [0.0, 6.0, 0.0], axis=1) < 1e-2
+            assert end.sum() == 1
+
+        # Verify list/array vertex_attributes and per-component original_components
+        box = g.trimesh.creation.box()
+        box.vertex_attributes["arr"] = g.np.arange(len(box.vertices))
+        box.vertex_attributes["lst"] = list(range(len(box.vertices)))
+        sb = box.smooth_shaded
+        assert len(sb.vertices) == 24
+        assert len(sb.vertex_attributes["arr"]) == 24
+        assert len(sb.vertex_attributes["lst"]) == 24
+        assert len(sb.metadata["original_components"]) == 6
+
+    def test_connected_component_labels_fallback(self):
+        from unittest.mock import patch
+
+        fn = g.trimesh.graph.connected_component_labels
+        edges_list = [[0, 1], [2, 3]]
+        edges_arr = g.np.array(edges_list, dtype=g.np.int64)
+
+        with patch.object(
+            g.trimesh.graph.csgraph,
+            "connected_components",
+            side_effect=ImportError("no scipy"),
+        ):
+            for edges in (edges_list, edges_arr):
+                lbl_none = fn(edges)
+                assert len(lbl_none) == 4
+                assert lbl_none[0] == lbl_none[1]
+                assert lbl_none[2] == lbl_none[3]
+                assert lbl_none[0] != lbl_none[2]
+
+                lbl_five = fn(edges, node_count=5)
+                assert len(lbl_five) == 5
+                assert len(set(lbl_five)) == 3
+
+            lbl_empty = fn([], node_count=4)
+            assert len(lbl_empty) == 4
+            assert len(set(lbl_empty)) == 4
+
+            with self.assertRaises(ValueError):
+                fn([[0, 1, 2]])
+
     def test_engines(self):
         edges = g.np.arange(10).reshape((-1, 2))
         for i in range(0, 20):
