@@ -64,6 +64,24 @@ class VoxelGridTest(g.unittest.TestCase):
                         surface.volume,
                     )
 
+    def test_subdivide_exact(self):
+        # skipping resolved faces has to hit exactly the same voxels
+        # as the vertices of the completely subdivided mesh
+        for name, pitch in (("featuretype.STL", 0.1), ("ADIS16480.STL", 0.002)):
+            m = g.get_mesh(name)
+            full, _ = g.trimesh.remesh.subdivide_to_size(
+                m.vertices, m.faces, max_edge=pitch / 2.0
+            )
+            expected = g.np.unique(g.np.round(full / pitch), axis=0)
+            points = m.voxelized(pitch).points
+            assert g.np.array_equal(
+                g.np.unique(g.np.round(points / pitch), axis=0), expected
+            )
+
+        # a face inside one voxel is resolved without subdividing at all
+        m = g.trimesh.Trimesh([[-0.4, 0, 0], [0.4, 0, 0], [0, 0.4, 0]], [[0, 1, 2]])
+        assert m.voxelized(1.0, max_iter=0).filled_count == 1
+
     def test_marching(self):
         """
         Test marching cubes on a matrix
