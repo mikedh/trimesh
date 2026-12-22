@@ -110,6 +110,13 @@ class VoxelGridTest(g.unittest.TestCase):
             assert mesh.is_volume
             assert g.np.isclose(mesh.bounds[0, 0], crossing)
 
+        # Exact level hits form an octahedron, without zero-area faces.
+        field = 1 - g.np.linalg.norm(g.np.indices((5, 5, 5)) - 2, axis=0)
+        mesh = march(field, level=0)
+        assert mesh.is_volume
+        assert len(mesh.faces) == 8
+        assert g.np.isclose(mesh.volume, 4 / 3)
+
     def test_marching_level_boundary(self):
         """A plane cutting the grid stays open and follows the voxel spacing."""
         g.pytest.importorskip("skimage.measure")
@@ -130,6 +137,9 @@ class VoxelGridTest(g.unittest.TestCase):
         for level in [g.np.nan, -1, 2, [0.5]]:
             with self.assertRaises(ValueError):
                 march(field, level=level)
+        for pitch in [0, (1, -1, 1), g.np.inf]:
+            with self.assertRaises(ValueError):
+                march(field, pitch=pitch, level=0.5)
         field[0, 0, 0] = g.np.nan
         with self.assertRaises(ValueError):
             march(field, level=0.5)

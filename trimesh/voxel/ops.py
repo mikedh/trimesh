@@ -146,12 +146,16 @@ def matrix_to_marching_cubes(
             raise ValueError("Specify either level or threshold, not both")
         if np.ndim(level) != 0:
             raise ValueError("level must be a scalar")
+        if not np.isfinite(pitch).all() or np.min(pitch) <= 0:
+            raise ValueError("pitch must be finite and positive")
         # Center before skimage converts to float32. Lower values inside
         # give outward face winding, as in the occupancy path below.
         field = np.subtract(level, matrix, dtype=np.float64)
         if not np.isfinite(field).all():
             raise ValueError("matrix and level must be finite")
-        vertices, faces = func(volume=field, level=0.0, spacing=pitch)[:2]
+        vertices, faces = func(
+            volume=field, level=0.0, spacing=pitch, allow_degenerate=False
+        )[:2]
         # Compute normals from the scaled geometry for nonuniform pitch.
         return Trimesh(vertices=vertices, faces=faces)
 
