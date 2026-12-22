@@ -9,6 +9,7 @@ Currently uses networkx or scipy.sparse.csgraph backend.
 """
 
 import collections
+import copy
 
 import numpy as np
 
@@ -502,6 +503,7 @@ def connected_components(
 def connected_component_labels(edges, node_count=None):
     """
     Label graph nodes from an edge list, using scipy.sparse.csgraph
+    with a networkx fallback.
 
     Parameters
     -----------
@@ -515,8 +517,23 @@ def connected_component_labels(edges, node_count=None):
     labels : (node_count,) int
         Component labels for each node
     """
-    matrix = edges_to_coo(edges, node_count)
-    _body_count, labels = csgraph.connected_components(matrix, directed=False)
+    edges = np.asanyarray(edges, dtype=np.int64)
+    if len(edges) == 0:
+        return np.arange(0 if node_count is None else node_count, dtype=np.int64)
+    if not util.is_shape(edges, (-1, 2)):
+        raise ValueError("edges must be (n, 2)!")
+
+    try:
+        matrix = edges_to_coo(edges, node_count)
+        _body_count, labels = csgraph.connected_components(matrix, directed=False)
+    except ImportError:
+        if node_count is None:
+            node_count = int(edges.max()) + 1
+        graph = nx.from_edgelist(edges.tolist())
+        graph.add_nodes_from(range(node_count))
+        labels = np.zeros(node_count, dtype=np.int64)
+        for idx, comp in enumerate(nx.connected_components(graph)):
+            labels[list(comp)] = idx
 
     if node_count is not None:
         assert len(labels) == node_count
@@ -810,12 +827,8 @@ def smooth_shade(mesh, angle: Number | None = None, facet_minarea: Number | None
 
     # face pairs below angle threshold
     angle_ok = mesh.face_adjacency_angles < angle
-    # subset of face adjacency
-    adjacency = mesh.face_adjacency[angle_ok]
+    smooth_mask = angle_ok
 
-    # coplanar groups of faces
-    facets = []
-    nodes = None
     # collect coplanar regions for smoothing
     if facet_minarea is not None:
         areas = mesh.area_faces
@@ -825,43 +838,91 @@ def smooth_shade(mesh, angle: Number | None = None, facet_minarea: Number | None
             # exclude facets with few faces
             facets = [f for f in mesh.facets if areas[f].sum() > min_area]
             if len(facets) > 0:
-                # mask for removing adjacency pairs where
-                # one of the faces is contained in a facet
-                mask = np.ones(len(mesh.faces), dtype=bool)
-                mask[np.hstack(facets)] = False
-                # apply the mask to adjacency
-                adjacency = adjacency[mask[adjacency].all(axis=1)]
-                # nodes are no longer every faces
-                nodes = np.unique(adjacency)
+                facet_id = np.full(len(mesh.faces), -1, dtype=np.int64)
+                for i, f in enumerate(facets):
+                    facet_id[f] = i
+                fa, fb = mesh.face_adjacency.T
+                same_facet = (facet_id[fa] >= 0) & (facet_id[fa] == facet_id[fb])
+                neither_facet = (facet_id[fa] < 0) & (facet_id[fb] < 0)
+                smooth_mask = same_facet | (neither_facet & angle_ok)
         except BaseException:
             log.warning("failed to calculate facets", exc_info=True)
-    # run connected components on facet adjacency
-    components = connected_components(adjacency, min_len=2, nodes=nodes)
 
-    # add back coplanar groups if any exist
-    if len(facets) > 0:
-        components.extend(facets)
+    faces = mesh.faces.view(np.ndarray)
+    n_faces = len(faces)
+    smooth_adj = mesh.face_adjacency[smooth_mask]
+    smooth_edges = mesh.face_adjacency_edges[smooth_mask]
 
-    if len(components) == 0:
-        # if no components for some reason
-        # just return a copy of the original mesh
-        return mesh.copy()
+    # build corner-graph edges across smooth shared edges so vertices
+    # only merge along locally smooth fans rather than distant smooth paths
+    corner_parts = []
+    if len(smooth_adj) > 0:
+        f0, f1 = smooth_adj[:, 0], smooth_adj[:, 1]
+        for col in (0, 1):
+            shared = smooth_edges[:, col : col + 1]
+            corner_parts.append(
+                np.column_stack(
+                    (
+                        3 * f0 + np.argmax(faces[f0] == shared, axis=1),
+                        3 * f1 + np.argmax(faces[f1] == shared, axis=1),
+                    )
+                )
+            )
 
-    # add back any faces that were missed
-    unique = np.unique(np.hstack(components))
-    if len(unique) != len(mesh.faces):
-        # things like single loose faces
-        # or groups below facet_minlen
-        broke = np.setdiff1d(np.arange(len(mesh.faces)), unique)
-        components.extend(broke.reshape((-1, 1)))
+    # keep duplicate vertex references inside degenerate faces connected
+    for i, j in ((0, 1), (1, 2), (0, 2)):
+        dup = np.nonzero(faces[:, i] == faces[:, j])[0]
+        if len(dup) > 0:
+            corner_parts.append(np.column_stack((3 * dup + i, 3 * dup + j)))
 
-    # get a submesh as a single appended Trimesh
-    smooth = mesh.submesh(components, only_watertight=False, append=True)
-    # store face indices from original mesh
-    smooth.metadata["original_components"] = components
-    # smoothed should have exactly the same number of faces
-    if len(smooth.faces) != len(mesh.faces):
-        log.warning("face count in smooth wrong!")
+    if corner_parts:
+        corner_edges = np.vstack(corner_parts)
+        labels = connected_component_labels(corner_edges, node_count=3 * n_faces)
+        n_labels = int(labels.max()) + 1
+    else:
+        n_labels = 3 * n_faces
+        labels = np.arange(n_labels, dtype=np.int64)
+
+    vertex_map = np.zeros(n_labels, dtype=np.int64)
+    vertex_map[labels] = faces.ravel()
+
+    visual = None
+    if mesh.visual is not None:
+        visual = mesh.visual.copy()
+        visual.update_vertices(vertex_map)
+
+    vertex_attributes = {}
+    n_verts = len(mesh.vertices)
+    for key, value in mesh.vertex_attributes.items():
+        try:
+            is_vert_seq = len(value) == n_verts and not isinstance(
+                value, (str, bytes, dict)
+            )
+        except TypeError:
+            is_vert_seq = False
+        if is_vert_seq:
+            arr = value if isinstance(value, np.ndarray) else np.asarray(value)
+            vertex_attributes[key] = arr[vertex_map]
+        else:
+            vertex_attributes[key] = copy.deepcopy(value)
+
+    metadata = copy.deepcopy(mesh.metadata)
+    metadata["original_components"] = grouping.group(
+        connected_component_labels(smooth_adj, node_count=n_faces)
+    )
+
+    trimesh_type = util.type_named(mesh, "Trimesh")
+    smooth = trimesh_type(
+        vertices=mesh.vertices.view(np.ndarray)[vertex_map],
+        faces=labels.reshape((-1, 3)),
+        face_normals=mesh.face_normals.view(np.ndarray).copy(),
+        visual=visual,
+        vertex_attributes=vertex_attributes,
+        face_attributes=copy.deepcopy(mesh.face_attributes),
+        metadata=metadata,
+        process=False,
+    )
+    smooth._source = copy.deepcopy(mesh.source)
     return smooth
 
 
