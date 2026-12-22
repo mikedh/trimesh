@@ -97,6 +97,43 @@ class VoxelGridTest(g.unittest.TestCase):
         assert b.is_watertight
         assert b.volume > a.volume
 
+    def test_marching_level(self):
+        """Preserve sub-voxel crossings without changing threshold behavior."""
+        g.pytest.importorskip("skimage.measure")
+        march = g.trimesh.voxel.ops.matrix_to_marching_cubes
+        field = g.np.zeros((4, 3, 3))
+        field[2, 1, 1] = 0.8
+        for sample, crossing in [(0.4, 1.25), (0.2, 1.5)]:
+            field[1, 1, 1] = sample
+            assert g.np.isclose(march(field, threshold=0.5).bounds[0, 0], 1.5)
+            mesh = march(field, level=0.5)
+            assert mesh.is_volume
+            assert g.np.isclose(mesh.bounds[0, 0], crossing)
+
+    def test_marching_level_boundary(self):
+        """A plane cutting the grid stays open and follows the voxel spacing."""
+        g.pytest.importorskip("skimage.measure")
+        march = g.trimesh.voxel.ops.matrix_to_marching_cubes
+        field = g.np.indices((3, 3, 3))[0]
+        mesh = march(field, pitch=(2, 3, 4), level=0.25)
+        assert not mesh.is_watertight
+        assert g.np.allclose(mesh.bounds, [[0.5, 0, 0], [0.5, 6, 8]])
+        assert g.np.allclose(mesh.face_normals, [-1, 0, 0])
+
+    def test_marching_level_invalid(self):
+        g.pytest.importorskip("skimage.measure")
+        march = g.trimesh.voxel.ops.matrix_to_marching_cubes
+        field = g.np.zeros((3, 3, 3))
+        field[1, 1, 1] = 1
+        with self.assertRaises(ValueError):
+            march(field, level=0.5, threshold=0.0)
+        for level in [g.np.nan, -1, 2, [0.5]]:
+            with self.assertRaises(ValueError):
+                march(field, level=level)
+        field[0, 0, 0] = g.np.nan
+        with self.assertRaises(ValueError):
+            march(field, level=0.5)
+
     def test_marching_points(self):
         """
         Try marching cubes on points

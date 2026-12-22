@@ -100,20 +100,26 @@ def matrix_to_marching_cubes(
     matrix: ArrayLike,
     pitch: Number | ArrayLike = 1.0,
     threshold: Number | None = None,
+    *,
+    level: Number | None = None,
 ):
     """
     Convert an (n, m, p) matrix into a mesh, using marching_cubes.
 
     Parameters
     -----------
-    matrix : (n, m, p) bool
-      Occupancy array
+    matrix : (n, m, p) array
+      Occupancy array or scalar field
     pitch : float or length-3 tuple of floats, optional
       Voxel spacing in each dimension
     threshold : float or None, optional
       If specified, converts the input into a boolean
       matrix by considering values above `threshold` as True
-
+    level : float or None, optional
+      Interpolate the isosurface at this level using the original samples.
+      Values above the level are inside. No padding is added, so surfaces
+      that reach the grid boundary may be open. Cannot be combined with
+      threshold.
 
     Returns
     ----------
@@ -124,6 +130,30 @@ def matrix_to_marching_cubes(
     from skimage import measure
 
     from ..base import Trimesh
+
+    # pick between old and new API
+    if hasattr(measure, "marching_cubes_lewiner"):
+        func = measure.marching_cubes_lewiner
+    else:
+        func = measure.marching_cubes
+
+    pitch = np.asanyarray(pitch)
+    if pitch.size == 1:
+        pitch = (pitch,) * 3
+
+    if level is not None:
+        if threshold is not None:
+            raise ValueError("Specify either level or threshold, not both")
+        if np.ndim(level) != 0:
+            raise ValueError("level must be a scalar")
+        # Center before skimage converts to float32. Lower values inside
+        # give outward face winding, as in the occupancy path below.
+        field = np.subtract(level, matrix, dtype=np.float64)
+        if not np.isfinite(field).all():
+            raise ValueError("matrix and level must be finite")
+        vertices, faces = func(volume=field, level=0.0, spacing=pitch)[:2]
+        # Compute normals from the scaled geometry for nonuniform pitch.
+        return Trimesh(vertices=vertices, faces=faces)
 
     if threshold is not None:
         matrix = np.asanyarray(matrix) > threshold
@@ -138,16 +168,6 @@ def matrix_to_marching_cubes(
         rev_matrix, pad_width=(pad_width), mode="constant", constant_values=(1)
     )
 
-    # pick between old and new API
-    if hasattr(measure, "marching_cubes_lewiner"):
-        func = measure.marching_cubes_lewiner
-    else:
-        func = measure.marching_cubes
-
-    # Run marching cubes.
-    pitch = np.asanyarray(pitch)
-    if pitch.size == 1:
-        pitch = (pitch,) * 3
     meshed = func(
         volume=rev_matrix,
         level=0.5,
