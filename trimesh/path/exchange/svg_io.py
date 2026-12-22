@@ -186,6 +186,8 @@ def transform_to_matrices(transform: str) -> NDArray[np.float64]:
         elif len(line) != 2:
             raise ValueError("should always have two components!")
         key, args = line
+        # transforms may be separated by commas as well as whitespace
+        key = key.strip(", \t\r\n\f")
         # convert string args to array of floats
         # support either comma or space delimiter
         values = np.array([float(i) for i in args.replace(",", " ").split()])

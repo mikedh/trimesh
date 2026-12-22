@@ -114,6 +114,19 @@ def test_trans():
 
 
 @g.pytest.mark.parametrize(
+    "separator", [",", ", ", " , ", "\n", ",\n  ", "\t,\t", "\r\n,\r\n"]
+)
+def test_transform_comma_separators(separator):
+    from trimesh.path.exchange.svg_io import transform_to_matrices as tf
+
+    # transforms may be separated by commas as well as whitespace
+    transforms = ["translate(10 20)", "scale(2)", "rotate(90)", "matrix(1 0 0 1 3 4)"]
+    expected = tf(" ".join(transforms))
+    assert len(expected) == len(transforms)
+    g.np.testing.assert_allclose(tf(separator.join(transforms)), expected)
+
+
+@g.pytest.mark.parametrize(
     "angle, cosine, sine",
     [
         (0, 1, 0),
