@@ -71,9 +71,16 @@ def test_empty():
     p = g.trimesh.PointCloud(None)
     assert p.is_empty
     assert p.copy().is_empty
+    # an empty cloud has no colors and used to raise on export
+    assert p.export(file_type="xyz") == ""
+    assert b"element vertex 0" in p.export(file_type="ply")
 
     p.vertices = [[0, 1, 2]]
     assert not p.is_empty
+    # a cloud without colors should not export colors
+    glb = g.trimesh.util.wrap_as_stream(p.export(file_type="glb"))
+    (r,) = g.trimesh.load_scene(glb, file_type="glb").geometry.values()
+    assert r.colors.shape == p.colors.shape
 
 
 def test_vertex_only():

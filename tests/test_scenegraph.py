@@ -14,6 +14,8 @@ def test_forest():
         edges = r.integers(0, 26, (5000, 2))
     for a, b in edges:
         graph.add_edge(chr(ord("a") + a), chr(ord("a") + b))
+    # moving a node must not leave an edge from its previous parent
+    assert set(graph.edge_data) == {(p, c) for c, p in graph.parents.items()}
 
 
 def test_cache():

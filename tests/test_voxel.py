@@ -421,6 +421,12 @@ class VoxelGridTest(g.unittest.TestCase):
         )
         assert octant.shape == (dim, dim, dim)
 
+    def test_reflected_volume(self):
+        grid = g.trimesh.voxel.VoxelGrid(g.np.ones((1, 2, 3), dtype=bool))
+        grid.apply_transform(g.np.diag([-2.0, 3.0, 4.0, 1.0]))
+        self.assertAlmostEqual(grid.element_volume, 24.0)
+        self.assertAlmostEqual(grid.volume, 144.0)
+
     def test_transform_cache(self):
         encoding = [
             [[0, 0, 0], [0, 1, 0], [0, 0, 0]],

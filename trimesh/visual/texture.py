@@ -135,7 +135,10 @@ class TextureVisuals(Visuals):
             material=self.material.copy(),
             face_materials=copy.copy(self.face_materials),
         )
-
+        # keep every other vertex attribute
+        copied.vertex_attributes.update(
+            {k: v.copy() for k, v in self.vertex_attributes.items() if k != "uv"}
+        )
         return copied
 
     def to_color(self):
@@ -173,14 +176,18 @@ class TextureVisuals(Visuals):
         visual : TextureVisuals
           Visuals for the requested faces
         """
-        uv = self.uv
-        if uv is not None:
-            uv = uv[np.unique(self.mesh.faces[face_index].flatten())]
-        if copy_material:
-            return self.copy(uv)
-        return TextureVisuals(
-            uv=uv, material=self.material, face_materials=copy.copy(self.face_materials)
+        subset = TextureVisuals(
+            material=self.material, face_materials=copy.copy(self.face_materials)
         )
+        if copy_material:
+            subset.material = self.material.copy()
+        if len(self.vertex_attributes) > 0:
+            # UV and every other vertex attribute are indexed by the same vertices
+            index = np.unique(self.mesh.faces[face_index].flatten())
+            subset.vertex_attributes.update(
+                {k: v[index] for k, v in self.vertex_attributes.items()}
+            )
+        return subset
 
     def update_vertices(self, mask):
         """

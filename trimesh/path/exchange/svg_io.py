@@ -191,8 +191,9 @@ def transform_to_matrices(transform: str) -> NDArray[np.float64]:
         values = np.array([float(i) for i in args.replace(",", " ").split()])
         if key == "translate":
             # convert translation to a (3, 3) homogeneous matrix
+            # where an omitted `ty` is zero
             matrices.append(_IDENTITY.copy())
-            matrices[-1][:2, 2] = values
+            matrices[-1][: len(values), 2] = values
         elif key == "matrix":
             # [a b c d e f] ->
             # [[a c e],

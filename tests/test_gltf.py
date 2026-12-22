@@ -409,6 +409,28 @@ class GLTFTest(g.unittest.TestCase):
         c = a.copy()
         assert g.np.allclose(c.geometry["Cube"].visual.face_materials, truth)
 
+        # all three cube primitives have UV, the merged mesh
+        # should keep the UV at every face corner
+        split = g.get_mesh("rgb_cube_with_primitives.gltf").geometry
+        merged = g.get_mesh(
+            "rgb_cube_with_primitives.gltf", merge_primitives=True
+        ).geometry["Cube"]
+        truth = g.np.vstack(
+            [split[n].visual.uv[split[n].faces] for n in ("Cube", "Cube_1", "Cube_2")]
+        )
+        assert merged.visual.uv is not None
+        assert g.np.array_equal(merged.visual.uv[merged.faces], truth)
+
+        # only the first of three truck primitives has UV
+        split = g.get_mesh("CesiumMilkTruck.glb").geometry["Cesium_Milk_Truck"]
+        merged = g.get_mesh("CesiumMilkTruck.glb", merge_primitives=True).geometry[
+            "Cesium_Milk_Truck"
+        ]
+        uv = merged.visual.uv
+        assert uv is not None and uv.shape == (len(merged.vertices), 2)
+        first = g.np.asarray(merged.visual.face_materials) == 0
+        assert g.np.array_equal(uv[merged.faces[first]], split.visual.uv[split.faces])
+
     def test_primitive_names_deterministic(self):
         # a mesh with several primitives gets one frame per primitive
         # and those frame names should be the same on every load
@@ -430,68 +452,50 @@ class GLTFTest(g.unittest.TestCase):
         assert len(a.geometry["Cube"].faces) == 12
         assert not hasattr(a.geometry["Cube"].visual, "material")
 
-    def _primitives_glb(self, primitives):
-        # build a GLB with one mesh of the given primitives over shared
-        # accessors: 0 vertices, 1 and 2 triangles, 3 and 4 lines
-        import json
-        import struct
+    @staticmethod
+    def primitives_glb(primitives: list[tuple[int, list[int]]]) -> bytes:
+        """
+        Export one mesh with multiple primitives which share vertices.
 
-        vertices = g.np.array(
-            [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1]],
-            dtype=g.np.float32,
-        )
-        indices = g.np.array([0, 1, 2, 3, 4, 5, 0, 3, 1, 2], dtype=g.np.uint16)
-        binary = vertices.tobytes() + indices.tobytes()
-        header = {
-            "asset": {"version": "2.0"},
-            "scene": 0,
-            "scenes": [{"nodes": [0]}],
-            "nodes": [{"mesh": 0}],
-            "meshes": [{"primitives": primitives}],
-            "buffers": [{"byteLength": len(binary)}],
-            "bufferViews": [
-                {"buffer": 0, "byteOffset": 0, "byteLength": vertices.nbytes},
+        Parameters
+        ----------
+        primitives
+          The GL mode and vertex indices of each primitive.
+
+        Returns
+        ----------
+        glb
+          Contents of a GLB file.
+        """
+        gltf = g.trimesh.exchange.gltf
+
+        def replace(buffer_items, tree):
+            # swap the exported points for the requested primitives
+            (mesh,) = tree["meshes"]
+            (points,) = mesh["primitives"]
+            mesh["primitives"] = [
                 {
-                    "buffer": 0,
-                    "byteOffset": vertices.nbytes,
-                    "byteLength": indices.nbytes,
-                },
-            ],
-            "accessors": [
-                {
-                    "bufferView": 0,
-                    "componentType": 5126,
-                    "count": 6,
-                    "type": "VEC3",
-                    "min": [0, 0, 0],
-                    "max": [1, 1, 1],
+                    "attributes": points["attributes"],
+                    "mode": mode,
+                    "indices": gltf._data_append(
+                        acc=tree["accessors"],
+                        buff=buffer_items,
+                        blob={"componentType": 5123, "type": "SCALAR"},
+                        data=g.np.array(indices, dtype="<u2"),
+                    ),
                 }
+                for mode, indices in primitives
             ]
-            + [
-                {
-                    "bufferView": 1,
-                    "byteOffset": offset,
-                    "componentType": 5123,
-                    "count": count,
-                    "type": "SCALAR",
-                }
-                for offset, count in ((0, 3), (6, 3), (12, 2), (16, 2))
-            ],
-        }
-        content = json.dumps(header).encode()
-        content += b" " * (-len(content) % 4)
-        return (
-            struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(content) + 8 + len(binary))
-            + struct.pack("<II", len(content), 0x4E4F534A)
-            + content
-            + struct.pack("<II", len(binary), 0x004E4942)
-            + binary
+
+        cloud = g.trimesh.PointCloud(
+            [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1]]
         )
+        return gltf.export_glb(g.trimesh.Scene(cloud), buffer_postprocessor=replace)
 
     def test_merge_primitives_lines(self):
         # a mesh made of only GL_LINES primitives has no faces to merge
-        line = {"attributes": {"POSITION": 0}, "mode": 1}
-        glb = self._primitives_glb([dict(line, indices=3), dict(line, indices=4)])
+        lines = g.trimesh.exchange.gltf._GL_LINES
+        glb = self.primitives_glb([(lines, [0, 3]), (lines, [1, 2])])
         for merge in (False, True):
             s = g.trimesh.load_scene(
                 g.trimesh.util.wrap_as_stream(glb),
@@ -503,10 +507,10 @@ class GLTFTest(g.unittest.TestCase):
 
     def test_merge_primitives_triangles_and_lines(self):
         # triangles are merged while the lines primitive stays separate
-        tri = {"attributes": {"POSITION": 0}}
-        line = {"attributes": {"POSITION": 0}, "mode": 1}
-        glb = self._primitives_glb(
-            [dict(tri, indices=1), dict(tri, indices=2), dict(line, indices=3)]
+        lines = g.trimesh.exchange.gltf._GL_LINES
+        triangles = g.trimesh.exchange.gltf._GL_TRIANGLES
+        glb = self.primitives_glb(
+            [(triangles, [0, 1, 2]), (triangles, [3, 4, 5]), (lines, [0, 3])]
         )
         for merge, count in ((True, 2), (False, 3)):
             s = g.trimesh.load_scene(
@@ -520,6 +524,26 @@ class GLTFTest(g.unittest.TestCase):
             assert len(meshes) == count - 1
             assert sum(len(m.faces) for m in meshes) == 2
             assert len(s.geometry) - len(meshes) == 1
+
+    def test_lines(self):
+        # GL_LINES are independent segments between pairs of vertices
+        # so a loaded path should have exactly the source polylines
+        Line = g.trimesh.path.entities.Line
+        source = g.trimesh.path.Path3D(
+            entities=[Line([0, 1]), Line([2, 3, 4, 2])],
+            vertices=[[0, 0, 0], [1, 0, 0], [0, 5, 0], [1, 5, 0], [1, 9, 0]],
+        )
+        (loaded,) = g.from_glb_bytes(g.to_glb_bytes(source)).geometry.values()
+        assert len(loaded.entities) == len(source.entities)
+        for a, b in zip(loaded.entities, source.entities):
+            assert g.np.allclose(loaded.vertices[a.points], source.vertices[b.points])
+
+        # indexed lines: the two primitives are one segment each
+        lines = g.trimesh.exchange.gltf._GL_LINES
+        glb = self.primitives_glb([(lines, [0, 3]), (lines, [1, 2])])
+        a, b = g.from_glb_bytes(glb).geometry.values()
+        assert g.np.allclose(a.vertices[a.entities[0].points], [[0, 0, 0], [0, 0, 1]])
+        assert g.np.allclose(b.vertices[b.entities[0].points], [[1, 0, 0], [0, 1, 0]])
 
     def test_merge_primitives_materials_roundtrip(self):
         # test to see if gltf loaded with `merge_primitives`
@@ -618,6 +642,20 @@ class GLTFTest(g.unittest.TestCase):
         # both meshes should be contained in the export
         assert len(header["meshes"]) == 2
 
+        # hashing reads every pixel of a texture so each material object
+        # should only be hashed once no matter how many meshes use it
+        from unittest import mock
+
+        Simple = g.trimesh.visual.material.SimpleMaterial
+        with mock.patch.object(
+            Simple, "__hash__", autospec=True, side_effect=Simple.__hash__
+        ) as hashed:
+            shared = g.trimesh.Scene([a, b, a, b]).export(file_type="gltf")
+        assert hashed.call_count == 2
+        shared = g.json.loads(shared["model.gltf"].decode("utf-8"))
+        assert len(shared["materials"]) == 1
+        assert [m["primitives"][0]["material"] for m in shared["meshes"]] == [0] * 4
+
         # get a reloaded version
         export = scene.export(file_type="glb", unitize_normals=True)
         validate_glb(export)
@@ -641,6 +679,45 @@ class GLTFTest(g.unittest.TestCase):
         # should be returning valid material hashes
         assert isinstance(ahash, int)
         assert ahash != 0
+
+        # one value stored in different properties is a different material
+        image = g.trimesh.visual.material.Image.new("RGB", (2, 3), "white")
+        kwargs = [
+            {"metallicFactor": 0.5},
+            {"roughnessFactor": 0.5},
+            {"name": "MASK"},
+            {"alphaMode": "MASK"},
+            {"normalTexture": image},
+            {"occlusionTexture": image},
+        ]
+        scene = g.trimesh.Scene()
+        for values in kwargs:
+            material = g.trimesh.visual.material.PBRMaterial(**values)
+            # the same values assigned in a different order are the same material
+            late = g.trimesh.visual.material.PBRMaterial(doubleSided=None)
+            for key, value in values.items():
+                setattr(late, key, value)
+            late.doubleSided = False
+            # a copy should be the same material
+            assert hash(material.copy()) == hash(material) == hash(late)
+            assert hash(late.copy()) == hash(late)
+            box = g.trimesh.creation.box()
+            box.visual = g.trimesh.visual.TextureVisuals(
+                uv=g.np.zeros((8, 2)), material=material
+            )
+            scene.add_geometry(box)
+        export = scene.export(file_type="glb")
+        validate_glb(export)
+        reloaded = g.trimesh.load_scene(
+            g.trimesh.util.wrap_as_stream(export), file_type="glb"
+        )
+        # every mesh should have its own material
+        materials = [reloaded.geometry[n].visual.material for n in scene.geometry]
+        assert len({id(m) for m in materials}) == len(kwargs)
+        # with the scalar value in the property it was set on
+        for values, material in zip(kwargs[:4], materials):
+            ((key, value),) = values.items()
+            assert getattr(material, key) == value
 
     def test_node_name(self):
         # Test to see if node names generally survive
@@ -964,6 +1041,22 @@ class GLTFTest(g.unittest.TestCase):
 
         # make sure the color vertex attributes survived the roundtrip
         assert g.np.allclose(r.visual.vertex_attributes["color"], colors)
+
+        # wider and float colors should be exported as RGBA uint8
+        opaque = colors.copy()
+        opaque[:, 3] = 255
+        for wide, truth in [
+            (colors.astype(g.np.uint16) * 257, colors),
+            (colors[:, :3] / 255.0, opaque),
+        ]:
+            # exporting should not alter the colors
+            wide.flags.writeable = False
+            m.visual.vertex_attributes["color"] = wide
+            export = m.export(file_type="glb")
+            (r,) = g.trimesh.load_scene(
+                g.trimesh.util.wrap_as_stream(export), file_type="glb"
+            ).geometry.values()
+            assert g.np.array_equal(r.visual.vertex_attributes["color"], truth)
 
     def test_vertex_colors_import(self):
         # get a mesh with face colors

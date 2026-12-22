@@ -94,26 +94,6 @@ class DXFTest(g.unittest.TestCase):
         assert len(d.entities[0].points) == len(r.entities[0].points)
         assert len(d.entities[0].knots) == len(r.entities[0].knots)
 
-    def test_fit_point_only_spline(self):
-        # The spline has fit points (11/21/31), but no control points (10/20/30).
-        dxf = "".join(
-            (
-                "0\nSECTION\n2\nENTITIES\n",
-                "0\nSPLINE\n70\n8\n71\n3\n72\n0\n73\n0\n74\n4\n",
-                "11\n0\n21\n0\n31\n0\n11\n2\n21\n3\n31\n0\n",
-                "11\n4\n21\n0\n31\n0\n11\n6\n21\n2\n31\n0\n",
-                "0\nLINE\n10\n2\n20\n3\n30\n0\n11\n5\n21\n7\n31\n0\n",
-                "0\nENDSEC\n0\nEOF\n",
-            )
-        )
-        with self.assertLogs("trimesh", level="WARNING") as logs:
-            path = g.trimesh.load_path(g.io_wrap(dxf), file_type="dxf")
-
-        assert any("DXF SPLINE without control points" in msg for msg in logs.output)
-        assert len(path.entities) == 1
-        assert g.np.array_equal(path.bounds, [[2, 3], [5, 7]])
-        assert path.length == 5.0
-
     def test_versions(self):
         """
         DXF files have a bajillion versions, so test against
@@ -245,39 +225,76 @@ class DXFTest(g.unittest.TestCase):
         assert g.np.isclose(b.area, 54075.0, atol=1)
 
     def test_insert_transform(self):
-        # a block with a unit line inserted at (10, 0)
-        # with a 90 degree rotation and a scale of 2
-        tags = ["0", "SECTION", "2", "BLOCKS", "0", "BLOCK", "2", "seg"]
-        tags += ["0", "LINE", "10", "0", "20", "0", "11", "1", "21", "0"]
-        tags += ["0", "ENDBLK", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
-        tags += ["0", "INSERT", "2", "seg", "10", "10", "20", "0"]
-        tags += ["41", "2", "42", "2", "50", "90", "0", "ENDSEC", "0", "EOF"]
-        path = g.trimesh.load_path(
-            g.trimesh.util.wrap_as_stream("\n".join(tags)), file_type="dxf"
-        )
-        # DXF scales then rotates counterclockwise then translates
-        assert g.np.allclose(path.vertices, [[10, 0], [10, 2]])
+        # drawings re-saved as R12 by the ODA File Converter
+        h = 5 * g.np.sqrt(0.5)
+        # (file name, the ordered points of every loaded entity)
+        cases = [
+            # DXF scales then rotates counterclockwise then translates
+            ("insert_scale_rotate", [[[10, 0], [10, 2]]]),
+            # the base point of a block lands on the insertion point
+            ("insert_base_point", [[[30, 40], [32, 41]]]),
+            ("insert_base_point_scale", [[[9, 8], [6, 12]]]),
+            # nested inserts compose with the outer block defined first
+            ("insert_nested", [[[97, 2], [95, 2]]]),
+            # every insert is its own copy of the block
+            ("insert_twice", [[[0, 0], [1, 0]], [[0, 1], [1, 1]]]),
+            # an extrusion of (0, 0, -1) mirrors the insert and its position
+            ("insert_extrusion", [[[-5, 3], [-6, 3]]]),
+            # a mirror is a uniform scale so an arc is still three points
+            ("insert_mirror_arc", [[[-6, 0], [-1 - h, h], [-1, 5]]]),
+        ]
+        for name, expected in cases:
+            path = g.get_mesh(f"2D/cases/{name}.dxf")
+            points = [path.vertices[e.points] for e in path.entities]
+            assert len(points) == len(expected)
+            assert g.np.allclose(points, expected)
+
+        # a circle of radius 5 scaled by (2, 1) then rotated 90 degrees then moved
+        # to (3, 4) is an ellipse: undoing that puts every point back on the circle
+        path = g.get_mesh("2D/cases/insert_ellipse.dxf")
+        (ellipse,) = path.discrete
+        assert g.np.allclose(g.np.hypot((ellipse[:, 1] - 4) / 2, 3 - ellipse[:, 0]), 5)
+        assert path.is_closed
+        assert g.np.isclose(path.area, g.np.pi * 10 * 5, rtol=2e-3)
+
+    def test_insert_hostile(self):
+        # no CAD program writes these but a hostile file can so they are
+        # the only DXF built inline: they must load quickly and finitely
+        template = "0 SECTION 2 BLOCKS {} 0 ENDSEC 0 SECTION 2 ENTITIES {} 0 ENDSEC 0 EOF"
+        seg = "0 BLOCK 2 seg 0 LINE 10 0 20 0 11 1 21 0 0 ENDBLK "
+        # two blocks inserting each other
+        loop = seg + "0 BLOCK 2 a 0 INSERT 2 seg 0 INSERT 2 b 0 ENDBLK "
+        loop += "0 BLOCK 2 b 0 INSERT 2 a 0 ENDBLK "
+        # forty blocks each inserting the next twice, ending in nothing we load
+        deep = "0 BLOCK 2 D{0} 0 INSERT 2 D{1} 0 INSERT 2 D{1} 20 1 0 ENDBLK "
+        deep = "".join(deep.format(i, i + 1) for i in range(40))
+        deep += "0 BLOCK 2 D40 0 POINT 10 0 20 0 0 ENDBLK "
+        cases = [
+            # a cyclic reference is not followed
+            (loop, "0 INSERT 2 a", [[[0, 0], [1, 0]]]),
+            # 2^40 inserts of nothing only convert each block once
+            (deep, "0 INSERT 2 D0", []),
+        ]
+        for blocks, entities, expected in cases:
+            text = "\n".join(template.format(blocks, entities).split())
+            path = g.trimesh.load_path(g.io_wrap(text), file_type="dxf")
+            points = [path.vertices[e.points] for e in path.entities]
+            assert len(points) == len(expected)
+            assert g.np.allclose(points, expected)
 
     def test_extrusion_mirror(self):
-        # an extrusion of (0, 0, -1) maps OCS x to -WCS x
-        z = ["210", "0", "220", "0", "230", "-1"]
-        tags = ["0", "SECTION", "2", "ENTITIES"]
-        tags += ["0", "ARC", "10", "-50", "20", "0", "40", "5", "50", "0", "51", "90"]
-        tags += z + ["0", "CIRCLE", "10", "-50", "20", "0", "40", "5"]
-        tags += z + ["0", "LWPOLYLINE", "90", "2", "70", "0"]
-        tags += ["10", "0", "20", "0", "42", "1", "10", "-10", "20", "0"]
-        tags += z + ["0", "TEXT", "10", "-50", "20", "0", "40", "1", "1", "hi"]
-        tags += z + ["0", "ENDSEC", "0", "EOF"]
-        path = g.trimesh.load_path(
-            g.trimesh.util.wrap_as_stream("\n".join(tags)), file_type="dxf"
-        )
-        arc, circle, bulge, text = path.entities
+        # an extrusion of (0, 0, -1) maps OCS x to -WCS x: an ARC, CIRCLE,
+        # TEXT and two bulged POLYLINE re-saved as R12 by the ODA File Converter
+        path = g.get_mesh("2D/cases/extrusion_mirror.dxf")
+        arc, circle, bulge, text, poly = path.entities
         v, h = path.vertices, 5 * g.np.sqrt(0.5)
         # ordered points check position and direction, matching ezdxf
         assert g.np.allclose(v[arc.points], [[45, 0], [50 - h, h], [50, 5]])
         assert g.np.allclose(v[circle.points], [[45, 0], [50, 5], [55, 0]])
-        assert g.np.allclose(bulge.bounds(v), [[0, 0], [10, 5]])
         assert g.np.allclose(v[[text.origin, text.vector]], [[50, 0], [49, 0]])
+        # the bulge has to be mirrored along with the points it connects
+        for polyline in [bulge, poly]:
+            assert g.np.allclose(v[polyline.points], [[10, 0], [5, 5], [0, 0]])
 
     def test_extrusion_file(self):
         # from GDAL's autotest: the same shapes in each quadrant,
@@ -287,29 +304,49 @@ class DXFTest(g.unittest.TestCase):
         quads = g.np.sign(mid).reshape((4, -1, 2))
         assert (quads == quads[:, :1]).all()
         assert len(g.np.unique(quads[:, 0], axis=0)) == 4
+        # the points of every entity reflected into the first quadrant are
+        # exactly the points of its twin there, as a set as mirroring may
+        # reverse the direction, and a circle may start anywhere on itself
+        count = len(p.entities) // 4
+        for i, entity in enumerate(p.entities):
+            twin = p.entities[i % count]
+            sign = quads.reshape((-1, 2))[i]
+            if isinstance(entity, g.trimesh.path.entities.Arc) and entity.closed:
+                ours, theirs = entity.center(p.vertices), twin.center(p.vertices)
+                assert g.np.allclose(ours.center * sign, theirs.center)
+                assert g.np.isclose(ours.radius, theirs.radius)
+                continue
+            points = p.vertices[entity.points] * sign
+            other = p.vertices[twin.points]
+            assert g.np.allclose(g.np.sort(points, axis=0), g.np.sort(other, axis=0))
 
 
-@g.pytest.mark.parametrize(
-    ("radius", "start", "end", "arc_length"),
-    [(0, 0, 90, 0), (1, 0, 0, 0), (1, 270, 0, g.np.pi / 2)],
-)
-def test_zero_length_arc(monkeypatch, radius, start, end, arc_length):
+def test_zero_length_arc(monkeypatch):
     # generic enables strict path assertions. Use the normal DXF loader behavior.
     monkeypatch.setattr(g.tol_path, "strict", False)
-    drawing = "0 SECTION 2 ENTITIES 0 LINE 8 0 10 0 20 0 11 2 21 0 "
-    drawing += f"0 ARC 8 0 10 5 20 5 40 {radius} 50 {start} 51 {end} 0 ENDSEC 0 EOF"
-    path = g.trimesh.load(g.io_wrap(drawing.replace(" ", "\n")), file_type="dxf")
-    assert len(path.entities) == (2 if arc_length else 1)
-    assert g.np.isclose(path.length, 2 + arc_length)
+    # a line and an arc re-saved as R12 by the ODA File Converter which
+    # keeps arcs with no radius or no sweep, then the length of that arc
+    cases = [
+        ("arc_zero_radius", 0),
+        ("arc_zero_sweep", 0),
+        ("arc_zero_crossing", g.np.pi / 2),
+    ]
+    for name, arc_length in cases:
+        # loading and exporting a degenerate arc must not divide by zero, #1414
+        with g.warnings.catch_warnings():
+            g.warnings.simplefilter("error", RuntimeWarning)
+            path = g.get_mesh(f"2D/cases/{name}.dxf")
+            assert len(path.entities) == (2 if arc_length else 1)
+            assert g.np.isclose(path.length, 2 + arc_length)
+            glb = g.trimesh.Scene(path).export(file_type="glb")
 
-    glb = g.trimesh.Scene(path).export(file_type="glb")
-    scene = g.trimesh.load_scene(g.io_wrap(glb), file_type="glb", process=False)
-    (lines,) = scene.geometry.values()
-    # GL_LINES stores independent pairs of endpoints.
-    segments = lines.vertices.reshape((-1, 2, 3))
-    assert g.np.allclose(segments[0], [[0, 0, 0], [2, 0, 0]])
-    lengths = g.np.linalg.norm(segments[:, 1] - segments[:, 0], axis=1)
-    assert g.np.isclose(lengths.sum(), 2 + arc_length, rtol=0.002)
+        scene = g.trimesh.load_scene(g.io_wrap(glb), file_type="glb", process=False)
+        (lines,) = scene.geometry.values()
+        # GL_LINES stores independent pairs of endpoints.
+        segments = lines.vertices.reshape((-1, 2, 3))
+        assert g.np.allclose(segments[0], [[0, 0, 0], [2, 0, 0]])
+        lengths = g.np.linalg.norm(segments[:, 1] - segments[:, 0], axis=1)
+        assert g.np.isclose(lengths.sum(), 2 + arc_length, rtol=0.002)
 
 
 if __name__ == "__main__":

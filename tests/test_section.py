@@ -153,7 +153,7 @@ class SectionTest(g.unittest.TestCase):
             ]
         )
         # make sure all indexes are set correctly
-        assert all(set(m.metadata["face_index"] == idx) for m in multi)
+        assert all(set(m.metadata["face_index"]) == idx for m in multi)
 
 
 class PlaneLine(g.unittest.TestCase):

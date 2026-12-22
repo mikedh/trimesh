@@ -500,6 +500,8 @@ class Scene(Geometry3D):
         )
         # weight the center of mass locations by volume
         weights = np.array([mass[g] for _, g in instance], dtype=np.float64)
+        # an instance scales its mass by the volume change of its transform
+        weights *= np.abs(np.linalg.det([mat[:3, :3] for mat, _ in instance]))
         weights /= weights.sum()
         return (transformed * weights.reshape((-1, 1))).sum(axis=0)
 
@@ -565,13 +567,11 @@ class Scene(Geometry3D):
         """
         # get the area of every geometry that has a volume attribute
         volume = {n: g.volume for n, g in self.geometry.items() if hasattr(g, "volume")}
-        # sum the volume including instancing
-        return float64(
-            sum(
-                (volume.get(self.graph[n][1], 0.0) for n in self.graph.nodes_geometry),
-                0.0,
-            )
-        )
+        # get the transform and geometry name for each instance
+        instance = [self.graph[n] for n in self.graph.nodes_geometry]
+        # an instance scales its volume by the determinant of its transform
+        scale = np.linalg.det(np.reshape([m[:3, :3] for m, _ in instance], (-1, 3, 3)))
+        return float64(np.dot(np.abs(scale), [volume.get(g, 0.0) for _, g in instance]))
 
     @caching.cache_decorator
     def triangles(self) -> NDArray[float64]:

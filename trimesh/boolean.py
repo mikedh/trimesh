@@ -10,13 +10,16 @@ import numpy as np
 from . import interfaces
 from .exceptions import ExceptionWrapper
 from .iteration import reduce_cascade
-from .typed import BooleanEngineType, BooleanOperationType, Callable, Sequence
+from .typed import Any, BooleanEngineType, BooleanOperationType, Callable, Sequence
 
 try:
     from manifold3d import Manifold, Mesh
 except BaseException as E:
     Mesh = ExceptionWrapper(E)
     Manifold = ExceptionWrapper(E)
+
+# found on first use by `__getattr__` rather than on import
+engines_available: set[str | None]
 
 
 def difference(
@@ -181,32 +184,34 @@ def boolean_manifold(
     )
 
 
-# which backend boolean engines do we have
-_engines: dict[str, Callable] = {}
-
+# which backend boolean engines do we have where `blender` searches
+# `PATH` and raises a helpful error when it is called if not found
 if isinstance(Manifold, ExceptionWrapper):
     # manifold isn't available so use the import error
-    _engines["manifold"] = Manifold
+    _engines: dict[str | None, Callable] = {
+        "manifold": Manifold,
+        "blender": interfaces.blender.boolean,
+        None: interfaces.blender.boolean,
+    }
 else:
     # manifold3d is the preferred option
-    _engines["manifold"] = boolean_manifold
+    _engines = {
+        "manifold": boolean_manifold,
+        "blender": interfaces.blender.boolean,
+        None: boolean_manifold,
+    }
 
 
-if interfaces.blender.exists:
-    # we have `blender` in the path which  we can call with subprocess
-    _engines["blender"] = interfaces.blender.boolean
-else:
-    # failing that add a helpful error message
-    _engines["blender"] = ExceptionWrapper(ImportError("`blender` is not in `PATH`"))
-
-# pick the first value that isn't an ExceptionWrapper.
-_engines[None] = next(
-    (v for v in _engines.values() if not isinstance(v, ExceptionWrapper)),
-    ExceptionWrapper(
-        ImportError("No boolean backend: `pip install manifold3d` or install `blender`")
-    ),
-)
-
-engines_available = {
-    k for k, v in _engines.items() if not isinstance(v, ExceptionWrapper)
-}
+def __getattr__(name: str) -> Any:
+    """
+    Find `engines_available` when it is used rather than on
+    import as searching `PATH` for blender is slow on Windows.
+    """
+    if name != "engines_available":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    available = {
+        "manifold": not isinstance(Manifold, ExceptionWrapper),
+        "blender": interfaces.blender.exists,
+    }
+    available[None] = any(available.values())
+    return {k for k, v in available.items() if v}

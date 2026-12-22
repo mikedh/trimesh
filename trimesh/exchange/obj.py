@@ -865,7 +865,7 @@ def export_obj(
         ("v",): "{}",
         ("v", "vn"): "{}//{}",
         ("v", "vt"): "{}/{}",
-        ("v", "vn", "vt"): "{}/{}/{}",
+        ("v", "vt", "vn"): "{}/{}/{}",
     }
 
     # check the input
@@ -960,7 +960,7 @@ def export_obj(
                         current.visual.uv, col_delim=" ", row_delim="\nvt ", digits=digits
                     )
                     # if vertex texture exists and is the right shape
-                    face_type.append("vt")
+                    face_type.insert(1, "vt")
                     # add the uv coordinates
                     export.append("vt " + converted)
                 # add the directive to use the exported material
@@ -972,17 +972,15 @@ def export_obj(
         face_format = face_formats[tuple(face_type)]
         # add the exported faces to the export if available
         if hasattr(current, "faces"):
+            # every element type keeps its own one-indexed count
+            index = current.faces[..., None] + [counts[k] + 1 for k in face_type]
+            # the format for every reference of a single face
+            row = " ".join([face_format] * current.faces.shape[-1])
             export.append(
-                "f "
-                + util.array_to_string(
-                    current.faces + 1 + counts["v"],
-                    col_delim=" ",
-                    row_delim="\nf ",
-                    value_format=face_format,
-                )
+                "f " + "\nf ".join([row] * len(index)).format(*index.ravel().tolist())
             )
-        # offset our vertex position
-        counts["v"] += len(current.vertices)
+        # offset the elements we exported
+        counts.update({k: counts[k] + len(current.vertices) for k in face_type})
 
         # add object name if found in metadata
         if "name" in current.metadata:
