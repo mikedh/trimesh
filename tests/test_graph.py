@@ -227,7 +227,15 @@ class GraphTest(g.unittest.TestCase):
                 ).astype(g.np.int64),
             ]
         )
-        dfs2 = g.trimesh.graph.traversals(chain2, mode="dfs")
+        # Disconnected components should share one sparse format conversion.
+        from unittest import mock
+
+        coo = g.trimesh.graph.coo_matrix
+        with mock.patch.object(
+            coo, "tocsr", autospec=True, side_effect=coo.tocsr
+        ) as tocsr:
+            dfs2 = g.trimesh.graph.traversals(chain2, mode="dfs")
+        assert tocsr.call_count == 1
         filled2 = g.trimesh.graph.fill_traversals(dfs2, chain2)
         assert len(filled2) == 2
 
