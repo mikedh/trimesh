@@ -1272,7 +1272,9 @@ class Scene(Geometry3D):
                 if "matrix" in edge_data[uv]:
                     props = edge_data[uv]
                     T = edge_data[uv]["matrix"].copy()
-                    T[:3, 3] *= scale
+                    # the translation is in the parent frame, not the base frame
+                    R = self.graph.get(uv[0])[0][:3, :3]
+                    T[:3, 3] = np.linalg.solve(R, R.dot(T[:3, 3]) * scale)
                     props["matrix"] = T
                     result.graph.update(frame_from=uv[0], frame_to=uv[1], **props)
             # Clear cache
