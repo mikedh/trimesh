@@ -159,7 +159,9 @@ def local_voxelize(
         internal = np.isin(regions.flatten(), where).reshape(regions.shape)
         voxels = np.logical_or(voxels, internal)
 
-    return base.VoxelGrid(voxels, tr.translation_matrix(local_origin))
+    return base.VoxelGrid(
+        voxels, tr.scale_and_translate(scale=pitch, translate=local_origin)
+    )
 
 
 @log_time
