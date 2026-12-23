@@ -169,6 +169,25 @@ def test_load_rotation(on_group, transform, expected):
     assert (matches.sum(axis=1) == 1).all()
 
 
+@g.pytest.mark.parametrize(
+    "d, radii, area",
+    [
+        ("M 2 0 A 2 1 0 0 0 -2 0 Z", (2, 1), g.np.pi),
+        ("M 2 0 A 2 1 0 0 1 -2 0 Z", (2, 1), g.np.pi),
+        ("M 0 2 A 2 1 90 0 1 0 -2 Z", (1, 2), g.np.pi),
+        ("M -2 0 A 2 1 0 0 1 2 0 A 2 1 0 0 1 -2 0 Z", (2, 1), 2 * g.np.pi),
+    ],
+)
+def test_elliptical_arc(d, radii, area):
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg"><path d="{d}"/></svg>'
+    path = g.trimesh.load_path(g.io_wrap(svg), file_type="svg")
+    # arcs of an ellipse centered at the origin: every point of
+    # the discrete curve has to be on that ellipse, not on a circle
+    (discrete,) = path.discrete
+    assert g.np.allclose(g.np.hypot(*(discrete / radii).T), 1.0)
+    assert g.np.isclose(path.area, area, rtol=1e-2)
+
+
 def test_nested_rotation():
     from trimesh.path.exchange.svg_io import element_transform, etree
 
