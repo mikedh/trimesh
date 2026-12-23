@@ -124,6 +124,55 @@ class SmoothTest(g.unittest.TestCase):
 
         assert g.np.allclose(explicit_laplacian.toarray(), laplacian.toarray())
 
+    def test_laplacian_unreferenced_vertices(self):
+        # a vertex which isn't referenced by any face must still be included
+        # in the operator, and should be left where it started as it has no
+        # neighbors to be averaged with
+        sphere = g.trimesh.creation.icosphere(subdivisions=2)
+        stray = g.np.array([5.0, 5.0, 5.0])
+        m = g.trimesh.Trimesh(
+            vertices=g.np.vstack((sphere.vertices, [stray])),
+            faces=sphere.faces,
+            process=False,
+        )
+
+        for equal_weight in [True, False]:
+            lap = g.trimesh.smoothing.laplacian_calculation(m, equal_weight=equal_weight)
+            assert lap.shape == (len(m.vertices), len(m.vertices))
+            assert g.np.isfinite(lap.toarray()).all()
+
+            smoothed = [
+                g.trimesh.smoothing.filter_laplacian(
+                    m.copy(), volume_constraint=False, laplacian_operator=lap
+                ),
+                g.trimesh.smoothing.filter_humphrey(m.copy(), laplacian_operator=lap),
+                g.trimesh.smoothing.filter_taubin(m.copy(), laplacian_operator=lap),
+            ]
+            # the same filters run on the mesh without the stray vertex
+            reference = (
+                [
+                    g.trimesh.smoothing.filter_laplacian(
+                        sphere.copy(), volume_constraint=False
+                    ),
+                    g.trimesh.smoothing.filter_humphrey(sphere.copy()),
+                    g.trimesh.smoothing.filter_taubin(sphere.copy()),
+                ]
+                if equal_weight
+                else None
+            )
+
+            for index, check in enumerate(smoothed):
+                assert len(check.vertices) == len(m.vertices)
+                assert g.np.isfinite(check.vertices).all()
+                # the unreferenced vertex should not have moved
+                assert g.np.allclose(check.vertices[-1], stray)
+                if reference is not None:
+                    # and the rest of the mesh should smooth identically
+                    assert g.np.allclose(
+                        check.vertices[: len(sphere.vertices)],
+                        reference[index].vertices,
+                    )
+
     def test_smooth(self):
         """
         Load a collada scene with pycollada.

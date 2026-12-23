@@ -287,7 +287,21 @@ def laplacian_calculation(
       Laplacian operator
     """
     if equal_weight:
-        laplacian = graph.edges_to_coo(mesh.edges)
+        # pass the vertex count as the edges only reference the vertices
+        # used by a face, which would produce an operator too small to
+        # apply to `mesh.vertices` on a mesh with unreferenced vertices
+        laplacian = graph.edges_to_coo(mesh.edges, count=len(mesh.vertices))
+
+        # a vertex with no neighbors can't be averaged with anything, so pin
+        # it rather than dividing its row of the operator by a zero sum
+        isolated = np.flatnonzero(np.asarray(laplacian.sum(axis=1)).reshape(-1) == 0)
+        if len(isolated) > 0:
+            if pinned_vertices is None:
+                pinned_vertices = isolated
+            else:
+                pinned_vertices = np.union1d(
+                    np.asanyarray(pinned_vertices, dtype=np.int64), isolated
+                )
 
         if pinned_vertices is not None:
             # Set pinned vertices to only have themselves as neighbours
@@ -309,6 +323,10 @@ def laplacian_calculation(
         if pinned_vertices is not None:
             for i in pinned_vertices:
                 neighbors[i] = [i]
+
+        # a vertex with no neighbors can't be averaged with anything, so
+        # make it its own neighbor which leaves it where it started
+        neighbors = [n if len(n) > 0 else [i] for i, n in enumerate(neighbors)]
 
         # avoid hitting crc checks in loops
         vertices = mesh.vertices.view(np.ndarray)
