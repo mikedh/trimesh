@@ -118,6 +118,16 @@ class TrianglesTest(g.unittest.TestCase):
 
         g.np.testing.assert_allclose(closest, points, atol=1e-15)
 
+    def test_closest_needle(self):
+        # a needle over a point on its face with every edge as AB
+        needle = g.np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0 - 3e-13, 1e-12, 0.0]])
+        foot = g.np.dot([0.3, 0.3, 0.4], needle)
+        triangles = needle[[[0, 1, 2], [1, 2, 0], [2, 0, 1]]]
+
+        closest = g.trimesh.triangles.closest_point(triangles, [foot + [0, 0, 0.5]] * 3)
+
+        g.np.testing.assert_allclose(closest, [foot] * 3, atol=1e-11)
+
     def test_closest_degenerate(self):
         # Degenerate faces reduce to a segment or a single point.
         triangles = g.np.array(
