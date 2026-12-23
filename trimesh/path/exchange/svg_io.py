@@ -7,6 +7,7 @@ import numpy as np
 
 from ... import exceptions, grouping, resources, util
 from ...constants import log, tol
+from ...constants import res_path as res
 from ...transformations import planar_matrix, transform_points
 from ...typed import Iterable, Mapping, NDArray, Number
 from ...util import jsonify
@@ -248,6 +249,18 @@ def _svg_path_convert(paths: Iterable, shapes: Iterable, force=None):
         return (Line(points=np.arange(start, end)), multi.points)
 
     def load_arc(svg_arc):
+        if not np.isclose(svg_arc.radius.real, svg_arc.radius.imag):
+            # an elliptical arc can only be held as lines: sample it
+            # by angle and keep the exact start and end points
+            count = max(int(np.ceil(np.radians(abs(svg_arc.delta)) / res.seg_angle)), 4)
+            points = complex_to_float(
+                [
+                    svg_arc.start,
+                    *(svg_arc.point(t) for t in np.linspace(0.0, 1.0, count)[1:-1]),
+                    svg_arc.end,
+                ]
+            )
+            return Line(points=np.arange(count) + counts[name]), points
         # load an SVG arc into a trimesh arc
         points = complex_to_float([svg_arc.start, svg_arc.point(0.5), svg_arc.end])
         # create an arc from the now numpy points
@@ -358,8 +371,11 @@ def _svg_path_convert(paths: Iterable, shapes: Iterable, force=None):
                     dtype=np.float64,
                 )
                 # all arcs share the same center radius and rotation
+                # and are circular: an ellipse isn't a closed circle
                 closed = False
-                if np.ptp(verts[:, 4:], axis=0).mean() < 1e-3:
+                if np.ptp(verts[:, 4:], axis=0).mean() < 1e-3 and np.isclose(
+                    verts[0, 6], verts[0, 7]
+                ):
                     start, end = verts[:, :2], verts[:, 2:4]
                     # if every end point matches the start point of a new
                     # arc that means this is really a closed circle made
