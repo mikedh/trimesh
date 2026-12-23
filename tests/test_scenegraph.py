@@ -143,6 +143,20 @@ def test_subscene():
     assert len(ss.graph.transforms.edge_data) == 1
     assert list(ss.graph.transforms.edge_data.keys()) == [("3", "4")]
 
+    # every node's subscene has to match the same nodes in the original
+    assert len(s.graph.nodes_geometry) > 0
+    for node in s.graph.nodes:
+        expected = s.graph.transforms.successors(node).intersection(
+            s.graph.nodes_geometry
+        )
+        sub = s.subscene(node)
+        assert set(sub.graph.nodes_geometry) == expected
+        for name in expected:
+            matrix, geometry = s.graph.get(name, frame_from=node)
+            assert g.np.allclose(sub.graph[name][0], matrix)
+            assert sub.graph[name][1] == geometry
+            assert sub.geometry[geometry] is s.geometry[geometry]
+
 
 def test_scene_transform():
     # get a scene graph
