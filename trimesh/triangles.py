@@ -705,11 +705,17 @@ def closest_point(triangles, points):
         w = (vc[remain] * denom).reshape((-1, 1))
         # compute Q through its barycentric coordinates
         edge = ab[remain]
-        face = a[remain] + (edge * v) + (ac[remain] * w)
-        # a triangle with no area has no face region so that is only a point
-        # on its line: slide it along AB until the offset is perpendicular,
-        # which it already is for a triangle that has area
-        factor = np.dot(edge * (points[remain] - face), ones) / np.dot(edge**2, ones)
+        other = ac[remain]
+        face = a[remain] + (edge * v) + (other * w)
+        # those lose precision on a thin triangle, where Q can be far off along
+        # its length: slide it along the longest edge until the offset is
+        # perpendicular, which it already is for a well shaped triangle
+        length = np.dot(edge**2, ones)
+        for vector in (other, other - edge):
+            vector_length = np.dot(vector**2, ones)
+            edge = np.where((vector_length > length).reshape((-1, 1)), vector, edge)
+            length = np.maximum(length, vector_length)
+        factor = np.dot(edge * (points[remain] - face), ones) / length
         result[remain] = face + edge * factor.reshape((-1, 1))
 
     return result
