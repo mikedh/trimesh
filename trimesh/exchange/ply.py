@@ -690,6 +690,9 @@ def _elements_to_kwargs(elements, fix_texture, image, prefer_color=None):
                 )
                 # apply the mask to get resulting vertices
                 vertices = vertices[mask_v]
+                # normals are per-vertex so they need the same mask
+                if "vertex_normals" in kwargs:
+                    kwargs["vertex_normals"] = kwargs["vertex_normals"][mask_v]
                 # apply the mask to get UV coordinates
                 uv = uv_all[unique][mask_vt]
             else:
