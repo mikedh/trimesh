@@ -308,6 +308,22 @@ class PlyTest(g.unittest.TestCase):
         assert m1.faces.shape == (2, 3)
         assert m2.faces.shape == (2, 3)
 
+        # splitting vertices at UV seams has to split their normals too
+        m = g.trimesh.creation.box()
+        m.vertex_normals = g.trimesh.unitize(m.vertices)
+        m.face_attributes["texcoord"] = g.random((len(m.faces), 6))
+        for encoding in ("binary", "ascii"):
+            export = m.export(file_type="ply", encoding=encoding)
+            loaded = g.trimesh.load_scene(
+                g.io_wrap(export), file_type="ply", process=False
+            )
+            check = next(iter(loaded.geometry.values()))
+            # every corner has a unique UV so nothing can be shared
+            assert len(check.vertices) == m.faces.size
+            assert g.np.allclose(
+                check.vertex_normals, g.trimesh.unitize(check.vertices), atol=1e-6
+            )
+
     def test_texturefile(self):
         # try loading a PLY with texture
         m = g.get_mesh("fuze.ply")
