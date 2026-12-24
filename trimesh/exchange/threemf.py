@@ -7,6 +7,7 @@ import numpy as np
 
 from .. import graph, util
 from ..constants import log
+from ..units import to_inch
 from ..util import unique_name
 
 # standard 3MF core specification allowed metadata names
@@ -21,6 +22,9 @@ _METADATA_NAMES = {
     "ModificationDate",
     "Application",
 }
+
+# every value the 3MF core specification allows for `unit`
+_UNITS = ("micron", "millimeter", "centimeter", "inch", "foot", "meter")
 
 # relationship type of the 3D model part in `_rels/.rels`
 _MODEL_RELATIONSHIP = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
@@ -247,7 +251,11 @@ def load_3MF(file_obj, postprocess=True, **kwargs):
     # build items are the only things that exist according to 3MF
     # so we accomplish that by linking them to the base frame
     # if partnumbers are None, the key will be an int
+    counts = {}
     for gid, tf, partnumber in build_items:
+        # copies of an object can share a partnumber but edge keys are unique
+        if partnumber is not None and g.has_edge("world", gid, key=partnumber):
+            partnumber = unique_name(partnumber, g["world"][gid], counts)
         g.add_edge("world", gid, key=partnumber, matrix=tf)
     # components are instances which need to be linked to base
     # frame by a build_item
@@ -369,9 +377,35 @@ def export_3MF(mesh, batch_size=4096, compression=zipfile.ZIP_DEFLATED, compress
     if not isinstance(mesh, Scene):
         mesh = Scene(mesh, metadata=getattr(mesh, "metadata", None))
 
+    # the specification default which is used if units aren't defined
+    unit = "millimeter"
+    if mesh.units is not None:
+        try:
+            scale = to_inch(mesh.units)
+            # get the 3MF name for our units, i.e. "inches" -> "inch"
+            names = [u for u in _UNITS if np.isclose(to_inch(u), scale, atol=0.0)]
+            if len(names) > 0:
+                unit = names[0]
+            else:
+                # 3MF can't represent these units so convert the geometry
+                mesh = mesh.convert_units(unit)
+        except ValueError:
+            log.warning(f"unknown units `{mesh.units}` exported as `{unit}`")
+
     geometry = mesh.geometry
     graph = mesh.graph.to_networkx()
     base_frame = mesh.graph.base_frame
+
+    # only export nodes with geometry on or below them as cameras,
+    # lights and empty frames have no object for an item to reference
+    has_geometry = set(mesh.graph.nodes_geometry)
+    # children come before parents in a postorder traversal
+    nodes = []
+    for node in nx.dfs_postorder_nodes(graph, base_frame):
+        if node in has_geometry or any(n in has_geometry for n in graph[node]):
+            has_geometry.add(node)
+            nodes.append(node)
+    graph = graph.subgraph(nodes)
 
     # xml namespaces
     model_nsmap = {
@@ -410,7 +444,7 @@ def export_3MF(mesh, batch_size=4096, compression=zipfile.ZIP_DEFLATED, compress
             xf.write_declaration()
 
             # stream elements
-            with xf.element("model", {"unit": "millimeter"}, nsmap=model_nsmap):
+            with xf.element("model", {"unit": unit}, nsmap=model_nsmap):
                 # write valid 3MF core metadata from scene.metadata
                 for key, value in (mesh.metadata or {}).items():
                     if key in _METADATA_NAMES and isinstance(value, str):
@@ -458,9 +492,10 @@ def export_3MF(mesh, batch_size=4096, compression=zipfile.ZIP_DEFLATED, compress
                                             )
                                         )
 
-                    # stream components
-                    for node in graph.nodes:
-                        if node == base_frame or node.startswith("camera"):
+                    # stream components, children first as an object
+                    # has to be defined before it can be referenced
+                    for node in nodes:
+                        if node == base_frame:
                             continue
                         if len(graph[node]) == 0:
                             continue
@@ -502,8 +537,6 @@ def export_3MF(mesh, batch_size=4096, compression=zipfile.ZIP_DEFLATED, compress
                 # stream build (objects on base_frame)
                 with xf.element("build", {"p:UUID": str(uuid.uuid4())}):
                     for node, data in graph[base_frame].items():
-                        if node.startswith("camera"):
-                            continue
                         transform = " ".join(
                             str(i) for i in np.array(data["matrix"])[:3, :4].T.flatten()
                         )
