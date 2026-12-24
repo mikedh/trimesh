@@ -865,7 +865,9 @@ def pack(
                 mode = img.mode
                 img = np.array(img)
                 if mat.alphaMode == "MASK":
-                    img[..., 3] = np.where(img[..., 3] > mat.alphaCutoff * 255, 255, 0)
+                    # the GLTF default is 0.5
+                    cutoff = 0.5 if mat.alphaCutoff is None else mat.alphaCutoff
+                    img[..., 3] = np.where(img[..., 3] > cutoff * 255, 255, 0)
                 elif mat.alphaMode == "OPAQUE" or mat.alphaMode is None:
                     if "A" in mode:
                         img[..., 3] = 255
@@ -1020,10 +1022,13 @@ def pack(
         if use_pbr:
             # if we have PBR materials, collect all possible textures and
             # determine the largest size per material
-            metallic_roughness = [
-                get_metallic_roughness_texture(materials[g[0]]) for g in mat_idx
+            # other materials have to be converted to have every PBR texture
+            pbr = [
+                m if isinstance(m, PBRMaterial) else m.to_pbr()
+                for m in (materials[g[0]] for g in mat_idx)
             ]
-            emissive = [get_emissive_texture(materials[g[0]]) for g in mat_idx]
+            metallic_roughness = [get_metallic_roughness_texture(m) for m in pbr]
+            emissive = [get_emissive_texture(m) for m in pbr]
             normals = [get_normal_texture(materials[g[0]]) for g in mat_idx]
             occlusion = [get_occlusion_texture(materials[g[0]]) for g in mat_idx]
 

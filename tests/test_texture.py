@@ -190,6 +190,45 @@ class TextureTest(g.unittest.TestCase):
         # roundtripped colors should be a superset of original colors
         assert {tuple(c) for c in unique}.issuperset({tuple(c) for c in colors})
 
+    def test_concatenate_mixed(self):
+        from PIL import Image
+
+        # merging PBR with any other visual should keep the color of every vertex
+        pbr = g.get_mesh("BoxTextured.glb", force="mesh")
+        mask = pbr.copy()
+        # the cutoff is optional and defaults to 0.5
+        mask.visual.material.alphaMode = "MASK"
+        color = g.trimesh.creation.box()
+        color.visual.face_colors = [0, 0, 255, 255]
+        bare = g.trimesh.creation.box()
+
+        def colors(mesh):
+            visual = mesh.visual
+            return (
+                visual.to_color() if visual.kind == "texture" else visual
+            ).vertex_colors
+
+        for meshes in g.itertools.permutations([pbr, mask, color, bare], 2):
+            merged = g.trimesh.util.concatenate(meshes)
+            expected = g.np.vstack([colors(m) for m in meshes])
+            assert g.np.array_equal(colors(merged), expected)
+
+        # each part should keep its own roughness: 1.0 from the file, 0.9 by default
+        merged = g.trimesh.util.concatenate([pbr, bare])
+        rough = g.trimesh.visual.uv_to_color(
+            merged.visual.uv, merged.visual.material.metallicRoughnessTexture
+        )[:, 1]
+        assert set(rough[: len(pbr.vertices)]) == {255}
+        assert set(rough[len(pbr.vertices) :]) == {230}
+
+        # an alpha just below and just above the cutoff of 0.5
+        for alpha, expected in ((127, 0), (128, 255)):
+            mask.visual.material.baseColorTexture = Image.new(
+                "RGBA", (4, 4), (200, 100, 50, alpha)
+            )
+            merged = g.trimesh.util.concatenate([mask, bare])
+            assert set(colors(merged)[: len(mask.vertices), 3]) == {expected}
+
     def test_to_tex(self):
         m = g.trimesh.creation.box()
         color = [255, 0, 0, 255]
