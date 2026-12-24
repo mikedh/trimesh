@@ -94,6 +94,14 @@ class STLTests(g.unittest.TestCase):
             g.trimesh.exchange.stl.export_stl_ascii(mesh).splitlines()[0]
             == "solid solid_A"
         )
+        # a name may contain the keywords used to parse the solid
+        for name in ["vertex_part", "normal_map", "vertex"]:
+            mesh.metadata["name"] = name
+            text = g.trimesh.exchange.stl.export_stl_ascii(mesh)
+            loaded = g.trimesh.exchange.stl.load_stl_ascii(g.io_wrap(text))
+            assert loaded["metadata"]["name"] == name
+            assert g.np.allclose(loaded["vertices"], mesh.triangles.reshape((-1, 3)))
+            assert g.np.allclose(loaded["face_normals"], mesh.face_normals)
 
     def test_empty(self):
         # demo files to check

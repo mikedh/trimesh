@@ -212,6 +212,26 @@ class PlyTest(g.unittest.TestCase):
         assert g.np.array_equal(ef.faces, mesh.faces)
         assert g.np.array_equal(ef.visual.face_colors, face_colors)
 
+    def test_polygon_face_colors(self):
+        # face colors of quads and mixed polygons should
+        # follow the faces they are triangulated into
+        header = (
+            "ply\nformat ascii 1.0\nelement vertex 6\n"
+            + "property float x\nproperty float y\nproperty float z\n"
+            + "element face 2\nproperty list uchar int vertex_indices\n"
+            + "property uchar red\nproperty uchar green\nproperty uchar blue\n"
+            + "end_header\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n2 0 0\n2 1 0\n"
+        )
+        for faces in ("4 0 1 2 3\n4 1 4 5 2\n", "4 0 1 2 3\n3 1 4 5\n"):
+            red, green = faces.split("\n")[:2]
+            text = f"{header}{red} 255 0 0\n{green} 0 255 0\n"
+            m = g.trimesh.load(g.io.BytesIO(text.encode()), file_type="ply")
+            assert len(m.visual.face_colors) == len(m.faces)
+            # every red triangle is in the first quad
+            red = (m.visual.face_colors[:, :3] == [255, 0, 0]).all(axis=1)
+            assert g.np.isin(m.faces[red], [0, 1, 2, 3]).all()
+            assert g.np.isclose(m.area_faces[red].sum(), 1.0)
+
     def test_empty_or_pointcloud(self):
         # demo files to check
         empty_files = [

@@ -151,6 +151,17 @@ print(
 * Simple scene graph and transform tree which can be rendered (pyglet window, three.js in a jupyter/marimo notebook or exported.
 * Many utility functions, like transforming points, unitizing vectors, aligning vectors, tracking numpy arrays for changes, grouping rows, etc.
 
+## Security Promises
+
+Loading an untrusted mesh is like running untrusted code. `trimesh` applies a base level of hardening, but can't reasonably promise much. We disable [XML entity expansion](https://en.wikipedia.org/wiki/Billion_laughs_attack) and network access outside of explicitly user-passed `Session` objects, compressed archives are capped at 32 GB declared size, and STEP and Draco are decoded in sandboxes*.
+
+It's generally a good idea at minimum to load untrusted files in a memory and core limited, read-only file system Docker container with networking disabled (`--read-only --network none`).
+
+We have confidential security reports enabled on Github if you need to report something. Resource exhaustion from hostile input is out of scope for security advisories; please report it as a regular issue.
+
+* upcoming with cascadio>=0.2.0rc0 and [trimkit](https://github.com/trimesh/trimkit)
+
+
 ## Additional Notes
 
 - Check out some cool stuff people have done in the [GitHub network](https://github.com/mikedh/trimesh/network/dependents).

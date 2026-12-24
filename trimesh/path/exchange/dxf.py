@@ -156,17 +156,12 @@ def load_dxf(file_obj, **kwargs):
             blob_block_raw = blob_raw[block_start:block_end]
             block_infl = np.nonzero((blob_block == ["0", "BLOCK"]).all(axis=1))[0]
 
-            # collect blocks by name
+            # collect the tags of each block by name: they are converted when
+            # first inserted so blocks can reference each other in any order
             blocks = {}
-            for index in np.array_split(np.arange(len(blob_block)), block_infl):
-                try:
-                    v, e, name = convert_entities(
-                        blob_block[index], blob_block_raw[index], return_name=True
-                    )
-                    if len(e) > 0:
-                        blocks[name] = (v, e)
-                except BaseException:
-                    pass
+            for index in np.array_split(np.arange(len(blob_block)), block_infl)[1:]:
+                name = blob_block_raw[index][blob_block[index, 0] == "2"][0, 1]
+                blocks[name] = {"blob": blob_block[index], "raw": blob_block_raw[index]}
         except BaseException:
             log.error("failed to parse blocks!", exc_info=True)
 
@@ -192,7 +187,7 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
     blob_raw : (n, 2) str
       Blob of entities not uppercased
     blocks : None or dict
-      Blocks referenced by INSERT entities
+      Tags of each block by name, converted when first inserted
     return_name : bool
       If True return the first '2' value
 
@@ -323,9 +318,6 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
         # with the same group code
 
         points = np.column_stack((e["10"], e["20"])).astype(np.float64)
-        if len(points) == 0:
-            log.warning("Skipping DXF SPLINE without control points")
-            return
         knots = np.array(e["40"]).astype(np.float64)
 
         # if there are only two points, save it as a line
@@ -414,8 +406,34 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
         # what to scale the block by
         scale = np.array([e.get("41", 1.0), e.get("42", 1.0)], dtype=np.float64)
 
+        block = blocks[name]
+        if "entities" not in block:
+            # empty until converted so a cyclic reference inserts nothing
+            block["vertices"], block["entities"] = np.zeros((0, 2)), []
+            # the BLOCK header is every tag before the first entity
+            first = np.nonzero(block["blob"][:, 0] == "0")[0][1]
+            header = dict(block["blob"][:first])
+            converted, block["entities"] = convert_entities(
+                block["blob"][first:], block["raw"][first:], blocks=blocks
+            )
+            # hold the vertices relative to the base point of the block
+            block["vertices"] = converted.reshape((-1, 2)) - np.array(
+                [header.get("10", 0.0), header.get("20", 0.0)], dtype=np.float64
+            )
+
         # the current entities and vertices of the referenced block.
-        cv, ce = blocks[name]
+        cv, ce = block["vertices"], block["entities"]
+        if abs(scale[0]) != abs(scale[1]):
+            # an arc with a non-uniform scale is an ellipse which can only be
+            # held as lines, sampled by angle as the drawing scale isn't known
+            cv, ce = list(cv), list(ce)
+            for index, arc in enumerate(ce):
+                if isinstance(arc, Arc):
+                    discrete = arc.discrete(block["vertices"], scale=np.inf)
+                    ce[index] = Line(
+                        points=len(cv) + np.arange(len(discrete)), metadata=arc.metadata
+                    )
+                    cv.extend(discrete)
         for i in ce:
             # copy the referenced entity as it may be included multiple times
             entities.append(i.copy())
@@ -517,6 +535,9 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
                 i.points += len(vertices)
             vertices.extend(cv)
             entities.extend(ce)
+            # a 2D polyline is in the OCS like LWPOLYLINE
+            if float(polyline[0].get("230", 1)) < 0:
+                vertices[start:] = np.reshape(vertices[start:], (-1, 2)) * [-1, 1]
             # we no longer have an active polyline
             polyline = None
         elif entity_type == "TEXT":
@@ -544,7 +565,7 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
         elif entity_type != "ENTITIES":
             unsupported[entity_type] += 1
         # these are in the OCS: an extrusion with negative Z mirrors X
-        if entity_type in ("ARC", "CIRCLE", "LWPOLYLINE", "TEXT") and any(
+        if entity_type in ("ARC", "CIRCLE", "INSERT", "LWPOLYLINE", "TEXT") and any(
             chunk[chunk[:, 0] == "230", 1].astype(np.float64) < 0
         ):
             vertices[start:] = np.reshape(vertices[start:], (-1, 2)) * [-1, 1]

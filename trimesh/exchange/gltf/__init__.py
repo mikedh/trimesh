@@ -914,7 +914,7 @@ def _append_mesh(
                     "type": "VEC4",
                     "byteOffset": 0,
                 },
-                data=vertex_colors.astype(uint8),
+                data=visual.color.to_rgba(vertex_colors),
                 claimed=claimed,
             )
 
@@ -1320,7 +1320,7 @@ def _append_point(points, name, tree, buffer_items):
     # this is just exporting everying as black
     tree["materials"].append(_default_material)
 
-    if len(np.shape(points.colors)) == 2:
+    if len(points.colors) == len(points.vertices):
         # colors may be returned as "c3f" or other RGBA
         color_type, color_data = vxlist[5]
         if "3" in color_type:
@@ -1659,7 +1659,19 @@ def _read_buffers(
                     from ...path.entities import Line
 
                     kwargs["vertices"] = access[attr["POSITION"]]
-                    kwargs["entities"] = [Line(points=np.arange(len(kwargs["vertices"])))]
+                    # GL_LINES are independent segments between pairs of vertices
+                    if "indices" in p:
+                        points = access[p["indices"]].reshape(-1)
+                    else:
+                        points = np.arange(len(kwargs["vertices"]))
+                    # start a new polyline where a segment doesn't
+                    # begin at the position the previous one ended
+                    ends = kwargs["vertices"][points]
+                    split = (ends[1:-1:2] != ends[2::2]).any(axis=1).nonzero()[0]
+                    kwargs["entities"] = [
+                        Line(points=np.append(i[::2], i[-1]))
+                        for i in np.split(points, split * 2 + 2)
+                    ]
 
                     # custom attributes starting with a `_`
                     custom = {
@@ -1834,7 +1846,17 @@ def _read_buffers(
                 face_materials = []
                 for i, p in enumerate(current):
                     face_materials += [i] * len(p["faces"])
+                uv = None
+                has_uv = [p["visual"].uv is not None for p in current]
+                if any(has_uv):
+                    # primitives without UV get the same 0.5 placeholder
+                    # as `visual.objects.concatenate`
+                    uv = np.full((len(v), 2), 0.5)
+                    uv[np.repeat(has_uv, [len(i) for i in v_seq])] = np.vstack(
+                        [p["visual"].uv for p in current if p["visual"].uv is not None]
+                    )
                 merged["visual"] = visual.texture.TextureVisuals(
+                    uv=uv,
                     material=visual.material.MultiMaterial(materials=materials),
                     face_materials=face_materials,
                 )
@@ -2163,7 +2185,8 @@ def _append_material(mat, tree, buffer_items, mat_hashes, extension_webp):
       Binary blobs with various data
     mat_hashes : dict
       Which materials have already been added
-      Stored as { hashed : material index }
+      Stored as { hashed : material index } and
+      { ("id", id(material)) : (hashed, material) }
     extension_webp : bool
       Export textures as webP using EXT_texture_webp extension.
 
@@ -2172,11 +2195,17 @@ def _append_material(mat, tree, buffer_items, mat_hashes, extension_webp):
     index : int
       Index at which material was added
     """
-    # materials are hashable
-    hashed = hash(mat)
+    # materials are hashable but that reads every pixel of a texture
+    # so only hash each material object once and then look it up by `id`
+    # and keep the material so its `id` can't be reused during export
+    # keyed by a tuple so an `id` can't collide with a hash
+    key = ("id", id(mat))
+    if key not in mat_hashes:
+        mat_hashes[key] = (hash(mat), mat)
+    hashed = mat_hashes[key][0]
     # check stored material indexes to see if material
     # has already been added
-    if mat_hashes is not None and hashed in mat_hashes:
+    if hashed in mat_hashes:
         return mat_hashes[hashed]
 
     # convert passed input to PBR if necessary
