@@ -88,6 +88,11 @@ class SimplifyTest(g.unittest.TestCase):
         g.log.debug("merged:", merged.shape)
         assert merged.shape[0] == 2
 
+        # a 12 x 9 meter outline shouldn't lose corners when it is in millimeters
+        corners = g.np.array([[0, 0], [12, 0], [12, 3], [3, 3], [3, 9], [0, 9], [0, 0]])
+        simple = g.trimesh.load_path(corners * 1000.0).simplify()
+        assert g.np.isclose(simple.area, 54e6)
+
 
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
