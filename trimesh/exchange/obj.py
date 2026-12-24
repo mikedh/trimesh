@@ -83,6 +83,11 @@ def load_obj(
     # line
     text = text.replace("\\\n", "")
 
+    # a comment can follow the values on a data line: the vertex and
+    # face parsing below reads every number up to the end of the line
+    if "#" in text:
+        text = _COMMENT_AFTER_DATA.sub(r"\1", text)
+
     # Load Materials
     materials = {}
     mtl_position = text.find("mtllib")
@@ -557,6 +562,12 @@ def _parse_faces_fallback(lines):
         normals[normals > 0] -= 1
 
     return faces, faces_tex, normals
+
+
+# the values of a vertex or face line, then a comment
+_COMMENT_AFTER_DATA = re.compile(
+    r"^([ \t]*(?:v|vt|vn|f)[ \t][^#\n]*)#[^\n]*$", re.MULTILINE
+)
 
 
 def _parse_vertices(text):
