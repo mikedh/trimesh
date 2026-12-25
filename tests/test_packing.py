@@ -248,6 +248,36 @@ class PackingTest(g.unittest.TestCase):
                 density.append(viz.volume / viz.bounding_box.volume)
         g.log.debug(P.output_text())
 
+    def test_scale(self):
+        from trimesh.path import packing
+
+        for dimension in (2, 3):
+            extents = g.np.random.default_rng(0).uniform(0.1, 1.0, (60, dimension))
+            for size in (None, [6.0] * dimension):
+                expected, packed = packing.rectangles(
+                    extents, size=size, iterations=2, seed=0
+                )
+                assert packed.any()
+                # scaling by a power of two is exact for floats so packing
+                # scaled rectangles must exactly equal the scaled packing
+                for scale in 2.0 ** g.np.arange(0, 21, 4):
+                    scaled = None if size is None else g.np.array(size) * scale
+                    bounds, consume = packing.rectangles(
+                        extents * scale, size=scaled, iterations=2, seed=0
+                    )
+                    assert (consume == packed).all()
+                    assert (bounds == expected * scale).all()
+
+                    # every rectangle has to be moved onto its packed bounds
+                    transforms = packing.roll_transform(
+                        bounds=bounds, extents=extents[consume] * scale
+                    )
+                    half = extents[consume][:, :, None] * scale / 2.0
+                    center = transforms[:, :dimension, dimension]
+                    half = (abs(transforms[:, :dimension, :dimension]) @ half)[:, :, 0]
+                    moved = g.np.stack((center - half, center + half), axis=1)
+                    assert abs(moved - bounds).max() < 1e-9 * scale
+
     def test_meshes(self, count=20):
         from trimesh.path import packing
 
