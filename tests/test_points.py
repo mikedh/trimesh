@@ -300,11 +300,17 @@ def test_add_operator():
     cloud_sum = cloud_1 + cloud_2
     assert g.np.allclose(cloud_sum.colors, g.np.vstack((cloud_1.colors, cloud_2.colors)))
 
+    empty = g.trimesh.PointCloud(None)
+    for result in (empty + cloud_1, cloud_1 + empty):
+        assert g.np.array_equal(result.vertices, cloud_1.vertices)
+        assert g.np.array_equal(result.colors, cloud_1.colors)
+
     # Next test: Only second cloud has colors
     cloud_1 = g.trimesh.points.PointCloud(points_1)
     cloud_2 = g.trimesh.points.PointCloud(points_2, colors=colors_2)
 
     cloud_sum = cloud_1 + cloud_2
+    assert (cloud_sum.colors[: len(cloud_1.vertices)] == [0, 0, 0, 255]).all()
     assert g.np.allclose(cloud_sum.colors[len(cloud_1.vertices) :], cloud_2.colors)
 
     # Next test: Only first cloud has colors
@@ -313,6 +319,7 @@ def test_add_operator():
 
     cloud_sum = cloud_1 + cloud_2
     assert g.np.allclose(cloud_sum.colors[: len(cloud_1.vertices)], cloud_1.colors)
+    assert (cloud_sum.colors[len(cloud_1.vertices) :] == [0, 0, 0, 255]).all()
 
 
 def test_radial_sort():
