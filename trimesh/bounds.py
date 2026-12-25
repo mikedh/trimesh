@@ -395,7 +395,7 @@ def minimum_cylinder(obj, sample_count=6, angle_tol=0.001):
         else:
             volume (float)
         """
-        to_2D = transformations.spherical_matrix(*spherical, axes="rxyz")
+        to_2D = transformations.spherical_matrix(*spherical).T
         projected = transformations.transform_points(hull, matrix=to_2D)
         height = np.ptp(projected[:, 2])
 
