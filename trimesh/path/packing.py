@@ -28,7 +28,7 @@ class RectangleBin:
     http://www.blackpawn.com/texts/lightmaps/
     """
 
-    def __init__(self, bounds):
+    def __init__(self, bounds, tol_zero=None):
         """
         Create a rectangular bin.
 
@@ -36,6 +36,9 @@ class RectangleBin:
         ------------
         bounds : (2, dimension *) float
           Bounds array are `[mins, maxes]`
+        tol_zero : None or float
+          Differences smaller than this are considered zero,
+          children have to use the same value as their parent.
         """
         # this is a *binary* tree so regardless of the dimensionality
         # of the rectangles each node has exactly two children
@@ -44,6 +47,11 @@ class RectangleBin:
         self.occupied = False
         # assume bounds are a list
         self.bounds = np.array(bounds, dtype=np.float64)
+        if tol_zero is None:
+            # the rounding error of an extent grows with the coordinates
+            # so never use less than a few floating point increments
+            tol_zero = max(_TOL_ZERO, 8.0 * np.spacing(np.abs(self.bounds).max()))
+        self.tol_zero = tol_zero
 
     @property
     def extents(self):
@@ -91,7 +99,7 @@ class RectangleBin:
             # we are allowed to rotate the rectangle
             for roll in range(len(size)):
                 size_test = extents - _roll(size, roll)
-                fits = (size_test > -_TOL_ZERO).all()
+                fits = (size_test > -self.tol_zero).all()
                 if fits:
                     size = _roll(size, roll)
                     break
@@ -102,7 +110,7 @@ class RectangleBin:
             # compare the bin size to the insertion candidate size
             # manually compute extents here to avoid function call
             size_test = extents - size
-            if (size_test < -_TOL_ZERO).any():
+            if (size_test < -self.tol_zero).any():
                 return None
 
         # since the cell is big enough for the current rectangle, either it
@@ -113,7 +121,7 @@ class RectangleBin:
         # this means the inserted rectangle fits perfectly
         # since we already checked to see if it was negative
         # no abs is needed
-        if (size_test < _TOL_ZERO).all():
+        if (size_test < self.tol_zero).all():
             return bounds
 
         # pick the axis to split along
@@ -125,7 +133,10 @@ class RectangleBin:
         splits[1:3, axis] = bounds[0][axis] + size[axis]
 
         # assign two children
-        self.child[:] = RectangleBin(splits[:2]), RectangleBin(splits[2:])
+        self.child[:] = (
+            RectangleBin(splits[:2], tol_zero=self.tol_zero),
+            RectangleBin(splits[2:], tol_zero=self.tol_zero),
+        )
 
         # insert the requested item into the first child
         return self.child[0].insert(size, rotate=rotate)
@@ -279,7 +290,10 @@ def rectangles_single(
             # this node has children so it is occupied
             new_root.occupied = True
             # create a bin for both bounds
-            new_root.child = [RectangleBin(bounds_ori), RectangleBin(bounds_ins)]
+            new_root.child = [
+                RectangleBin(bounds_ori, tol_zero=new_root.tol_zero),
+                RectangleBin(bounds_ins, tol_zero=new_root.tol_zero),
+            ]
 
             # insert the original sheet into the new tree
             root_offset = new_root.child[0].insert(np.ptp(bounds, axis=0), rotate=rotate)
@@ -754,13 +768,16 @@ def roll_transform(bounds: ArrayLike, extents: ArrayLike) -> NDArray[float64]:
     ]
 
     # rectangular rotation involves rolling
-    for roll in range(extents.shape[1]):
+    rolls = [np.roll(extents, roll, axis=1) for roll in range(dimension)]
+    # how far is every rolled extent from the requested bounding box
+    error = np.array([np.ptp(passed - rolled, axis=1) for rolled in rolls])
+    # use the closest roll as the error scales with the coordinates
+    closest = error.min(axis=0) + _TOL_ZERO
+
+    for roll, rolled in enumerate(rolls):
         # find all the passed bounding boxes represented by
         # rolling the original extents by this amount
-        rolled = np.roll(extents, roll, axis=1)
-        # check to see if the rolled original extents
-        # match the requested bounding box
-        ok = np.ptp((passed - rolled), axis=1) < _TOL_ZERO
+        ok = error[roll] <= closest
         if not ok.any():
             continue
 
