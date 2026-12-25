@@ -19,7 +19,7 @@ from .. import util
 from ..constants import log, tol
 from ..resolvers import ResolverLike
 from ..typed import Loadable
-from ..visual.color import to_float
+from ..visual.color import DEFAULT_COLOR, to_float
 from ..visual.material import SimpleMaterial
 from ..visual.texture import TextureVisuals, unmerge_faces
 
@@ -632,6 +632,10 @@ def _parse_vertices(text):
             # problem is handled.
             lines = []
             [[lines.append(v.strip().split()) for v in str.splitlines(i)] for i in value]
+            if k == "v" and max(len(L) for L in lines) >= 6:
+                # use the default color for vertices which don't have one
+                pad = to_float(DEFAULT_COLOR[:3]).tolist()
+                lines = [L + pad if len(L) == 3 else L for L in lines]
             # we need to make a 2D array so clip it to the shortest array
             count = min(len(L) for L in lines)
             # make a numpy array out of the cleaned up line data
