@@ -112,6 +112,13 @@ def test_trans():
     # check the matrix string
     assert g.np.allclose(a[1], [[0, 2, 4], [1, 3, 5], [0, 0, 1]])
 
+    # SVG specifies skewX as [1 0 tan(a) 1 0 0] and skewY as [1 tan(a) 0 1 0 0]
+    skew = g.np.tan(g.np.radians(30))
+    assert g.np.allclose(
+        tf("skewX(30) skewY(-30)"),
+        [[[1, skew, 0], [0, 1, 0], [0, 0, 1]], [[1, 0, 0], [-skew, 1, 0], [0, 0, 1]]],
+    )
+
 
 @g.pytest.mark.parametrize(
     "angle, cosine, sine",
