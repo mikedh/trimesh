@@ -170,7 +170,7 @@ class Transform:
         return inv
 
     def copy(self):
-        return Transform(matrix=self.matrix)
+        return Transform(matrix=self.matrix.copy())
 
     @caching.cache_decorator
     def is_identity(self):
