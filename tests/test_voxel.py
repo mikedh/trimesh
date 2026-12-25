@@ -399,6 +399,12 @@ class VoxelGridTest(g.unittest.TestCase):
         self.assertAlmostEqual(grid.element_volume, 24.0)
         self.assertAlmostEqual(grid.volume, 144.0)
 
+    def test_transform_copy(self):
+        original = g.trimesh.voxel.transforms.Transform(g.np.eye(4))
+        moved = original.copy().apply_translation([1, 2, 3])
+        assert g.np.array_equal(moved.translation, [1, 2, 3])
+        assert g.np.array_equal(original.matrix, g.np.eye(4))
+
     def test_transform_cache(self):
         encoding = [
             [[0, 0, 0], [0, 1, 0], [0, 0, 0]],
