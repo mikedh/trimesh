@@ -188,9 +188,14 @@ class Trimesh(Geometry3D):
         if face_colors is not None and faces is not None:
             faces = np.asanyarray(faces, dtype=int64)
             if faces.shape[1:] == (4,):
-                colors = np.asanyarray(face_colors)
-                if colors.shape in ((len(faces), 3), (len(faces), 4)):
-                    face_colors = np.concatenate((colors, colors))
+                try:
+                    colors = np.asanyarray(face_colors)
+                except ValueError:
+                    # Leave ragged input for ColorVisuals to handle.
+                    pass
+                else:
+                    if colors.shape in ((len(faces), 3), (len(faces), 4)):
+                        face_colors = np.concatenate((colors, colors))
 
         # (m, 3) int of triangle faces that references self.vertices
         self.faces = faces
