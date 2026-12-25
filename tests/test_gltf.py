@@ -453,14 +453,14 @@ class GLTFTest(g.unittest.TestCase):
         assert not hasattr(a.geometry["Cube"].visual, "material")
 
     @staticmethod
-    def primitives_glb(primitives: list[tuple[int, list[int]]]) -> bytes:
+    def primitives_glb(primitives: list[tuple[int, list[int] | None]]) -> bytes:
         """
         Export one mesh with multiple primitives which share vertices.
 
         Parameters
         ----------
         primitives
-          The GL mode and vertex indices of each primitive.
+          The GL mode and vertex indices (None for unindexed) of each primitive.
 
         Returns
         ----------
@@ -473,24 +473,38 @@ class GLTFTest(g.unittest.TestCase):
             # swap the exported points for the requested primitives
             (mesh,) = tree["meshes"]
             (points,) = mesh["primitives"]
-            mesh["primitives"] = [
-                {
-                    "attributes": points["attributes"],
-                    "mode": mode,
-                    "indices": gltf._data_append(
+            mesh["primitives"] = []
+            for mode, indices in primitives:
+                primitive = {"attributes": points["attributes"], "mode": mode}
+                if indices is not None:
+                    primitive["indices"] = gltf._data_append(
                         acc=tree["accessors"],
                         buff=buffer_items,
                         blob={"componentType": 5123, "type": "SCALAR"},
                         data=g.np.array(indices, dtype="<u2"),
-                    ),
-                }
-                for mode, indices in primitives
-            ]
+                    )
+                mesh["primitives"].append(primitive)
 
         cloud = g.trimesh.PointCloud(
             [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1]]
         )
         return gltf.export_glb(g.trimesh.Scene(cloud), buffer_postprocessor=replace)
+
+    def test_line_loop_and_strip(self):
+        for indices in ([3, 0, 1, 4], None):
+            glb = self.primitives_glb([(2, indices), (3, indices)])
+            loop, strip = g.from_glb_bytes(glb).geometry.values()
+            points = indices if indices is not None else list(range(6))
+            assert g.np.array_equal(loop.entities[0].points, [*points, points[0]])
+            assert g.np.array_equal(strip.entities[0].points, points)
+
+    def test_triangle_fan(self):
+        glb = self.primitives_glb([(6, [3, 0, 1, 2, 5]), (6, None)])
+        indexed, unindexed = g.from_glb_bytes(glb).geometry.values()
+        assert g.np.array_equal(indexed.faces, [[3, 0, 1], [3, 1, 2], [3, 2, 5]])
+        assert g.np.array_equal(
+            unindexed.faces, [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]]
+        )
 
     def test_merge_primitives_lines(self):
         # a mesh made of only GL_LINES primitives has no faces to merge
