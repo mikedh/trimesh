@@ -114,6 +114,8 @@ def test_hsv_rgba():
 
     # create some random HSV values in the 0.0 - 1.0 range
     hsv = g.random((100, 3))
+    # include every corner of the range as a hue of exactly 1.0 wraps to red
+    hsv = g.np.vstack((hsv, g.np.indices((2, 2, 2)).reshape((3, -1)).T))
 
     # run our conversion
     ours = hsv_to_rgba(hsv, dtype=g.np.float64)
