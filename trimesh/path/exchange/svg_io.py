@@ -214,6 +214,11 @@ def transform_to_matrices(transform: str) -> NDArray[np.float64]:
             mat = _IDENTITY.copy()
             mat[:2, :2] *= values
             matrices.append(mat)
+        elif key in ("skewx", "skewy"):
+            # shear along one axis by an angle in degrees
+            mat = _IDENTITY.copy()
+            mat[(0, 1) if key == "skewx" else (1, 0)] = np.tan(np.radians(values[0]))
+            matrices.append(mat)
         else:
             log.debug(f"unknown SVG transform: {key}")
 
