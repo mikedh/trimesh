@@ -113,6 +113,36 @@ def test_bounds_tree():
                 assert 0 in tree.intersection(bounds[0])
 
 
+def test_bounds_tree_bulk(monkeypatch):
+    import rtree
+
+    for dimension in [2, 3]:
+        with g.RandomSeed() as r:
+            low = r.random((1000, dimension))
+            # include zero-volume bounds and exact duplicates
+            high = low + r.random((1000, dimension)) * 0.1
+        high[:50] = low[:50]
+        low[50:100], high[50:100] = low[100], high[100]
+        bounds = g.np.column_stack((low, high))
+
+        tree = g.trimesh.util.bounds_tree(bounds)
+        with monkeypatch.context() as patch:
+            # force the fallback used when `rtree` can't load arrays
+            patch.delattr(rtree.index, "IndexArrayHandle", raising=False)
+            stream = g.trimesh.util.bounds_tree(bounds)
+
+        assert tree.bounds == stream.bounds
+        for b in bounds:
+            hits = list(tree.intersection(b))
+            # both ways of loading have to return the same order
+            assert hits == list(stream.intersection(b))
+            # and exactly the boxes which overlap
+            overlap = (low <= b[dimension:]).all(axis=1) & (high >= b[:dimension]).all(
+                axis=1
+            )
+            assert sorted(hits) == g.np.nonzero(overlap)[0].tolist()
+
+
 def test_stack():
     # shortcut to the function
     f = g.trimesh.util.stack_3D
