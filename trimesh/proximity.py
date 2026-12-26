@@ -33,9 +33,9 @@ def nearby_faces(mesh, points: ArrayLike):
     The closest point on the mesh to the queried point is guaranteed to be
     on one of the faces listed.
 
-    Does this by finding the nearest vertex on the mesh to each point, and
-    then returns all the faces that intersect the axis aligned bounding box
-    centered at the queried point and extending to the nearest vertex.
+    The nearest vertex bounds the distance to the surface. For points
+    outside the mesh's bounding box, the gap to the box along each axis
+    reduces the search radius along the other two.
 
     Parameters
     ----------
@@ -69,8 +69,20 @@ def nearby_faces(mesh, points: ArrayLike):
     candidates, total = [], 0
     for start in range(0, len(points), chunk):
         query = points[start : start + chunk]
-        # the nearest vertex bounds the distance to the surface
-        distance = kdtree.query(query)[0].reshape((-1, 1)) + tol.merge
+        distance, vertex = kdtree.query(query)
+        distance = distance[:, None]
+        projected = query.clip(kdtree.mins, kdtree.maxes)
+        gap = projected - query
+        # The KD-tree returns a sentinel index if the distance overflows.
+        if gap.any() and (vertex < kdtree.n).all():
+            # Expand distance**2 - dot(gap, gap) to avoid cancellation far from the mesh.
+            offset = kdtree.data[vertex] - projected
+            slack = diagonal_dot(offset, offset + 2 * gap)
+            # closest_point compares squared distances within tol.merge.
+            radius = np.sqrt(gap**2 + slack[:, None] + tol.merge)
+            distance = np.minimum(distance, radius)
+        # Round outwards even when the spacing exceeds tol.merge.
+        distance = np.nextafter(distance + tol.merge, np.inf)
         try:
             # use the batch API added in 1.4.0 and fixed to actually work in 1.4.1
             ids, counts = rtree.intersection_v(query - distance, query + distance)
