@@ -190,6 +190,28 @@ class TextureTest(g.unittest.TestCase):
         # roundtripped colors should be a superset of original colors
         assert {tuple(c) for c in unique}.issuperset({tuple(c) for c in colors})
 
+    def test_pack_max_size(self):
+        from PIL import Image
+
+        colors = g.np.array([[255, 0, 0], [0, 255, 0], [0, 0, 255], [9, 99, 199]])
+        uvs = [g.random((10, 2)) for _ in colors]
+        material = g.trimesh.visual.material
+
+        # check a regular image and one thin enough to round down to zero pixels
+        for size, reduced in (((64, 32), (16, 8)), ((64, 1), (16, 1))):
+            images = [Image.new("RGB", size, tuple(c)) for c in colors.tolist()]
+            simple = [material.SimpleMaterial(image=i) for i in images]
+            pbr = [material.PBRMaterial(baseColorTexture=i) for i in images]
+            for materials in (simple, pbr):
+                packed, uv = material.pack(materials, uvs, max_tex_size_individual=16)
+                texture = getattr(packed, "image", None) or packed.baseColorTexture
+                # padding is transparent so this is every pixel from an image
+                opaque = g.np.array(texture)[:, :, 3] > 0
+                assert opaque.sum() == len(images) * g.np.prod(reduced)
+                # every UV coordinate should still have the original color
+                new = g.trimesh.visual.color.uv_to_color(uv, texture)[:, :3]
+                assert (new == colors.repeat(10, axis=0)).all()
+
     def test_to_tex(self):
         m = g.trimesh.creation.box()
         color = [255, 0, 0, 255]
