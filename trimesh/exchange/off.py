@@ -38,22 +38,41 @@ def load_off(file_obj, **kwargs) -> dict:
     # the first non-comment line should be the counts
     if not splits:
         raise ValueError("OFF file is missing the vertex/face count line")
-    header = np.array(splits[0].split(), dtype=np.int64)
-    if header.size < 2:
+    counts = np.array(splits[0].split(), dtype=np.int64)
+    if counts.size < 2:
         raise ValueError("OFF file has a malformed vertex/face count line")
-    vertex_count, face_count = header[:2]
+    vertex_count, face_count = counts[:2]
 
-    vertices = np.array(
-        [i.split()[:3] for i in splits[1 : vertex_count + 1]], dtype=np.float64
-    )
+    rows = [i.split() for i in splits[1 : vertex_count + 1]]
+    vertices = np.array([i[:3] for i in rows], dtype=np.float64)
 
     # will fail if incorrect number of vertices loaded
     vertices = vertices.reshape((vertex_count, 3))
 
+    # COFF stores a color after each vertex position: RGB or RGBA,
+    # as floats in the range 0.0-1.0 or integers in the range 0-255
+    vertex_colors = None
+    if header.upper() == "COFF" and rows and len(rows[0]) >= 6:
+        vertex_colors = _parse_colors([i[3:7] for i in rows])
+
     # get lines with face data
-    faces = [i.split() for i in splits[vertex_count + 1 : vertex_count + face_count + 1]]
-    # the first value is count
-    faces = [line[1 : int(line[0]) + 1] for line in faces]
+    lines = [i.split() for i in splits[vertex_count + 1 : vertex_count + face_count + 1]]
+    # the first value is count, and a color may follow the indices
+    faces = [line[1 : int(line[0]) + 1] for line in lines]
+    face_colors = _parse_colors(
+        [line[int(line[0]) + 1 : int(line[0]) + 5] for line in lines],
+        integers=True,
+    )
+
+    if face_colors is not None:
+        # triangulate_quads groups triangles, then quads, then polygons,
+        # and each polygon becomes `len(face) - 2` triangles
+        lengths = np.array([len(i) for i in faces], dtype=np.int64)
+        order = np.concatenate(
+            [np.nonzero(lengths == n)[0] for n in (3, 4)]
+            + [np.nonzero(lengths > 4)[0]]
+        )
+        face_colors = np.repeat(face_colors[order], lengths[order] - 2, axis=0)
 
     faces = triangulate_quads(faces)
     # faces must reference vertices that actually exist, otherwise the mesh
@@ -64,8 +83,32 @@ def load_off(file_obj, **kwargs) -> dict:
 
     # save data as kwargs for a trimesh.Trimesh
     kwargs = {"vertices": vertices, "faces": faces}
+    if vertex_colors is not None:
+        kwargs["vertex_colors"] = vertex_colors
+    if face_colors is not None:
+        kwargs["face_colors"] = face_colors
 
     return kwargs
+
+
+def _parse_colors(rows, integers=False):
+    """
+    Parse RGB or RGBA color rows into floats in the range 0.0-1.0.
+
+    Returns None unless every row has 3 or 4 values, so a missing
+    color or a single colormap index is left unsupported rather
+    than guessed at. Face colors written as integers are in the
+    range 0-255, while decimals are in the range 0.0-1.0.
+    """
+    if not rows or any(len(row) not in (3, 4) for row in rows):
+        return None
+    colors = np.array(rows, dtype=np.float64)
+    decimal = any(
+        "." in token or "e" in token.lower() for row in rows for token in row
+    )
+    if colors.max() > 1.0 or (integers and not decimal):
+        colors = colors / 255.0
+    return colors
 
 
 def export_off(mesh, digits=10) -> str:
