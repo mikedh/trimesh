@@ -239,6 +239,15 @@ class VoxelGridTest(g.unittest.TestCase):
             assert g.np.all(a.is_filled(points))
             assert not g.np.any(b.is_filled(points))
 
+    def test_rotated_sparse_bounds(self):
+        matrix = g.np.zeros((3, 3, 1), dtype=bool)
+        matrix[0, 0, 0] = matrix[2, 2, 0] = True
+        transform = g.tf.rotation_matrix(g.np.pi / 4, [0, 0, 1])
+        vox = g.trimesh.voxel.VoxelGrid(matrix, transform=transform)
+
+        # Both occupied cells have the same x coordinate after rotation.
+        assert g.np.allclose(vox.bounds, vox.as_boxes().bounds)
+
     def test_vox_sphere(self):
         # should be filled from 0-9
         matrix = g.np.ones((10, 10, 10))
