@@ -37,6 +37,28 @@ class OFFTests(g.unittest.TestCase):
     def test_corpus(self):
         g.get_mesh("off.zip")
 
+    def test_colors(self):
+        # COFF vertex colors and OFF face colors used to be dropped
+        coff = (
+            b"COFF\n3 1 0\n"
+            b"0 0 0 1 0 0 1\n1 0 0 0 1 0 0.5\n0 1 0 0 0 1 1\n"
+            b"3 0 1 2\n"
+        )
+        m = g.trimesh.load(g.io.BytesIO(coff), file_type="off", process=False)
+        assert g.np.array_equal(
+            m.visual.vertex_colors,
+            [[255, 0, 0, 255], [0, 255, 0, 128], [0, 0, 255, 255]],
+        )
+
+        off = (
+            b"OFF\n4 1 0\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n"
+            b"4 0 1 2 3 255 0 0\n"
+        )
+        m = g.trimesh.load(g.io.BytesIO(off), file_type="off", process=False)
+        assert g.np.array_equal(
+            m.visual.face_colors, [[255, 0, 0, 255], [255, 0, 0, 255]]
+        )
+
     def test_missing_count_line(self):
         # an OFF file with only the header (and no vertex/face count line) used
         # to raise an IndexError from splits[0]; it should be a clean ValueError
