@@ -168,3 +168,9 @@ We have confidential security reports enabled on Github if you need to report so
 - Generally `trimesh` API changes should have a one-year period of [printing a `warnings.DeprecationWarning`](https://trimesh.org/contributing.html#deprecations) although that's not always possible (i.e. the pyglet2 viewer rewrite that's been back-burnered for several years.)
 - Docker containers are available on Docker Hub as [`trimesh/trimesh`](https://hub.docker.com/r/trimesh/trimesh/tags) and there's a [container guide](https://trimesh.org/docker.html) in the docs.
 - If you're choosing which format to use, you may want to try [GLB](https://trimesh.org/formats.html) as a fast modern option.
+
+## Citation
+
+If you use `trimesh` in your research, please cite it using the
+metadata in [`CITATION.cff`](CITATION.cff) (this is what powers
+GitHub's "Cite this repository" button).

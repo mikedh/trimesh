@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use trimesh in your research, please cite it using the metadata below."
+title: "trimesh"
+type: software
+authors:
+  - given-names: "Michael"
+    family-names: "Dawson-Haggerty"
+    email: "mikedh@kerfed.com"
+abstract: "Import, export, process, analyze and view triangular meshes."
+keywords:
+  - graphics
+  - mesh
+  - geometry
+  - 3D
+license: MIT
+version: "5.2.6"
+repository-code: "https://github.com/mikedh/trimesh"
+url: "https://trimesh.org"
