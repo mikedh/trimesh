@@ -499,6 +499,7 @@ def test_scene():
         ms = s.to_mesh()
         ms.density = mesh.density
         assert g.np.allclose(s.volume, ms.volume)
+        assert g.np.allclose(s.area, ms.area)
         assert g.np.allclose(s.center_mass, ms.center_mass)
         assert g.np.allclose(s.moment_inertia, ms.moment_inertia)
         assert g.np.allclose(s.moment_inertia_frame(pose), ms.moment_inertia_frame(pose))
