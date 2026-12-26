@@ -644,5 +644,25 @@ def test_no_vertices():
     assert len(empty.geometry) == 0
 
 
+def test_comment_after_data():
+    # a comment can follow the values on a data line
+    text = "\n".join(
+        [
+            "# a box face",
+            "v 0 0 0 # origin",
+            "v 1 0 0",
+            "v 1 1 0 \t# a tab before",
+            "v 0 1 0#none before",
+            "vn 0 0 1 # up",
+            "f 1 2 3 4 # a quad",
+            "usemtl a # not a data line",
+        ]
+    )
+    loaded = g.trimesh.load(g.trimesh.util.wrap_as_stream(text), file_type="obj")
+    assert loaded.vertices.shape == (4, 3)
+    assert len(loaded.faces) == 2
+    assert g.np.isclose(loaded.area, 1.0)
+
+
 if __name__ == "__main__":
     test_no_vertices()
