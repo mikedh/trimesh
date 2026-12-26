@@ -17,6 +17,24 @@ def test_volume_skips_geometry_without_volume():
     assert np.isclose(scene.volume, 12.0)
 
 
+def test_scene_area():
+    scene = g.trimesh.Scene()
+    scene.add_geometry(g.trimesh.creation.box(), geom_name="box")
+    scene.graph.update(frame_to="flat", geometry="box", matrix=np.diag([2, 3, 0, 1]))
+    # the flattened cube contributes its two XY faces
+    assert np.isclose(scene.area, 6 + 2 * 2 * 3)
+
+    path = g.trimesh.load_path([[0, 0], [1, 0], [0, 1], [0, 0]])
+    tilted = np.diag([-2, 3, 1, 1])
+    tilted[2, 1] = 4
+    scene.add_geometry(path, transform=tilted)
+    assert np.isclose(scene.area, 18 + 0.5 * 2 * 5)
+
+    sphere = g.trimesh.primitives.Sphere(radius=1, subdivisions=0)
+    scene.add_geometry(sphere, transform=np.diag([2, -2, 2, 1]))
+    assert np.isclose(scene.area, 23 + 16 * np.pi)
+
+
 def test_scene():
     for file_name in ["cycloidal.ply", "sphere.ply"]:
         mesh = g.get_mesh(file_name)

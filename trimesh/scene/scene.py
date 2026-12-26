@@ -537,20 +537,48 @@ class Scene(Geometry3D):
     @caching.cache_decorator
     def area(self) -> float:
         """
-        What is the summed area of every geometry which
-        has area.
+        Sum surface areas in the scene frame, counting each instance.
+
+        Nonuniform scale and shear apply to meshes and planar paths.
+        Primitives with analytic areas retain their local area under
+        these transforms. Convert them to meshes for a faceted result.
 
         Returns
         ------------
         area : float
           Summed area of every instanced geometry
         """
-        # get the area of every geometry that has an area property
         areas = {n: g.area for n, g in self.geometry.items() if hasattr(g, "area")}
-        # sum the area including instancing
-        return sum(
-            (areas.get(self.graph[n][1], 0.0) for n in self.graph.nodes_geometry), 0.0
-        )
+        instances = [self.graph[n] for n in self.graph.nodes_geometry]
+        linear = np.reshape([m[:3, :3] for m, _ in instances], (-1, 3, 3))
+
+        # Rigid and uniformly scaled instances can reuse the original area.
+        gram = linear.transpose(0, 2, 1) @ linear
+        scale = gram[:, 0, 0]
+        error = gram - scale[:, None, None] * np.eye(3)
+        area = scale * [areas.get(g, 0.0) for _, g in instances]
+
+        # For nonuniform scale or shear transform the face cross products
+        # by the adjugate. This works even for singular transforms.
+        index = np.nonzero(np.abs(error).max(axis=(1, 2)) > 1e-12 * scale)[0]
+        if len(index):
+            from ..base import Trimesh
+
+            axes = linear[index].transpose(0, 2, 1)
+            adjugate = np.cross(axes[:, [1, 2, 0]], axes[:, [2, 0, 1]])
+            for i, adj in zip(index, adjugate):
+                name = instances[i][1]
+                if name not in areas:
+                    continue
+                geom = self.geometry[name]
+                if getattr(type(geom), "area", None) is Trimesh.area:
+                    area[i] = util.row_norm(geom.triangles_cross @ adj).sum() * 0.5
+                elif util.is_instance_named(geom, "Path2D"):
+                    area[i] = areas[name] * np.linalg.norm(adj[2])
+                else:
+                    # Do not silently replace an analytic area with a tessellation.
+                    area[i] = areas[name]
+        return area.sum()
 
     @caching.cache_decorator
     def volume(self) -> float64:
