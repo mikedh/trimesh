@@ -40,8 +40,8 @@ class OFFTests(g.unittest.TestCase):
     def test_colors(self):
         # COFF vertex colors and OFF face colors used to be dropped
         coff = (
-            b"COFF\n3 1 0\n"
-            b"0 0 0 1 0 0 1\n1 0 0 0 1 0 0.5\n0 1 0 0 0 1 1\n"
+            b"COFF\n3 1 0\n" +
+            b"0 0 0 1 0 0 1\n1 0 0 0 1 0 0.5\n0 1 0 0 0 1 1\n" +
             b"3 0 1 2\n"
         )
         m = g.trimesh.load(g.io.BytesIO(coff), file_type="off", process=False)
@@ -51,7 +51,7 @@ class OFFTests(g.unittest.TestCase):
         )
 
         off = (
-            b"OFF\n4 1 0\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n"
+            b"OFF\n4 1 0\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n" +
             b"4 0 1 2 3 255 0 0\n"
         )
         m = g.trimesh.load(g.io.BytesIO(off), file_type="off", process=False)
