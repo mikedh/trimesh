@@ -70,6 +70,7 @@ _GLTF_VALIDATOR = {}
 float32 = np.dtype("<f4")
 uint32 = np.dtype("<u4")
 uint8 = np.dtype("<u1")
+_GLB_MAX_SIZE = np.iinfo(uint32).max
 
 
 def export_gltf(
@@ -226,12 +227,13 @@ def export_glb(
     # A bufferView is a slice of a file
     views = _build_views(buffer_items)
 
-    # combine bytes into a single blob
-    buffer_data = b"".join(buffer_items.values())
-
-    # add the information about the buffer data
-    if len(buffer_data) > 0:
-        tree["buffers"] = [{"byteLength": len(buffer_data)}]
+    buffers = buffer_items.values()
+    if buffer_postprocessor is not None:
+        # Freeze custom buffers with bytes.join semantics before postprocessing.
+        buffers = [b"".join((item,)) for item in buffers]
+    buffer_size = sum(map(len, buffers))
+    if buffer_size > 0:
+        tree["buffers"] = [{"byteLength": buffer_size}]
         tree["bufferViews"] = views
 
     # allow custom postprocessing
@@ -247,15 +249,18 @@ def export_glb(
     # make sure we didn't screw it up
     assert (len(content) % 4) == 0
 
+    # The uint32 file length includes the 12-byte header and both 8-byte chunk headers.
+    length = len(content) + buffer_size + 28
+    if length > _GLB_MAX_SIZE:
+        raise ValueError("GLB files must be smaller than 4 GiB. Try exporting as glTF.")
+
     # the initial header of the file
     header = _byte_pad(
         np.array(
             [
                 _magic["gltf"],  # magic, turns into glTF
                 2,  # GLTF version
-                # length is the total length of the Binary glTF
-                # including Header and all Chunks, in bytes.
-                len(content) + len(buffer_data) + 28,
+                length,
                 # contentLength is the length, in bytes,
                 # of the glTF content (JSON)
                 len(content),
@@ -267,11 +272,9 @@ def export_glb(
     )
 
     # the header of the binary data section
-    bin_header = _byte_pad(
-        np.array([len(buffer_data), 0x004E4942], dtype="<u4").tobytes()
-    )
+    bin_header = _byte_pad(np.array([buffer_size, 0x004E4942], dtype="<u4").tobytes())
 
-    exported = b"".join([header, content, bin_header, buffer_data])
+    exported = b"".join([header, content, bin_header, *buffers])
 
     if tol.strict:
         validate(tree)

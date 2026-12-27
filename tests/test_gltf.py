@@ -133,6 +133,19 @@ class GLTFTest(g.unittest.TestCase):
         a = g.json.loads(scene.export(file_type="gltf")["model.gltf"].decode("utf-8"))
         assert len(a["buffers"]) <= 3
 
+    def test_glb_length_overflow(self):
+        from unittest import mock
+
+        gltf = g.trimesh.exchange.gltf
+        scene = g.get_mesh("BoxInterleaved.glb")
+        data = gltf.export_glb(scene)
+        assert int.from_bytes(data[8:12], "little") == len(data)
+
+        # Each chunk fits on its own. Only the complete file exceeds this limit.
+        with mock.patch.object(gltf, "_GLB_MAX_SIZE", len(data) - 1, create=True):
+            with self.assertRaisesRegex(ValueError, "GLB"):
+                gltf.export_glb(scene)
+
     def test_unknown_chunk(self):
         # the GLTF spec requires loaders to ignore chunks with unknown
         # types following the JSON and BIN chunks
