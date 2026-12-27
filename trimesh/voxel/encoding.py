@@ -1,6 +1,7 @@
 """OO interfaces to encodings for ND arrays which caching."""
 
 import abc
+import operator
 
 import numpy as np
 
@@ -15,6 +16,14 @@ except BaseException as E:
     from ..exceptions import ExceptionWrapper
 
     sp = ExceptionWrapper(E)
+
+
+def _normalize_index(index):
+    if np.ndim(index) == 0:
+        if isinstance(index, np.ndarray):
+            index = index.item()
+        return (operator.index(index),)
+    return tuple(operator.index(i) for i in index)
 
 
 def _empty_stripped(shape: tuple[Integer, ...]):
@@ -222,7 +231,7 @@ class DenseEncoding(Encoding):
     @property
     def sparse_components(self):
         indices = self.sparse_indices
-        values = self.gather(indices)
+        values = self.gather_nd(indices)
         return indices, values
 
     @caching.cache_decorator
@@ -253,7 +262,7 @@ class DenseEncoding(Encoding):
         return self._data[mask if isinstance(mask, np.ndarray) else mask.dense]
 
     def get_value(self, index):
-        return self._data[tuple(index)]
+        return self._data[_normalize_index(index)]
 
     def reshape(self, shape: ShapeLike):
         return DenseEncoding(self._data.reshape(shape))
@@ -372,7 +381,7 @@ class SparseEncoding(Encoding):
         return sp.csc_matrix((values, indices, indptr), shape=(self.size, 1))
 
     def _flat_indices(self, indices):
-        assert indices.shape[1] == 3 and len(indices.shape) == 2
+        assert indices.shape[1] == self.ndims and len(indices.shape) == 2
         return np.ravel_multi_index(indices.T, self.shape)
 
     def _shaped_indices(self, flat_indices):
@@ -389,7 +398,8 @@ class SparseEncoding(Encoding):
         return self._shaped_indices(i)
 
     def get_value(self, index):
-        return self._gather_nd(np.expand_dims(index, axis=0))[0]
+        flat = np.ravel_multi_index(_normalize_index(index), self.shape)
+        return self._csc[flat, 0]
 
     @caching.cache_decorator
     def stripped(self):
@@ -553,8 +563,7 @@ class RunLengthEncoding(Encoding):
         return np.array(tuple(runlength.rle_mask(self._data, mask)), dtype=self._dtype)
 
     def get_value(self, index):
-        for value in self.sorted_gather((index,)):
-            return np.asanyarray(value, dtype=self._dtype)
+        return self.gather_nd(np.array([_normalize_index(index)], dtype=np.intp))[0]
 
     def copy(self):
         return RunLengthEncoding(self._data.copy(), dtype=self.dtype)
@@ -716,7 +725,10 @@ class LazyIndexMap(Encoding):
         return self._data.gather_nd(self._to_base_indices(indices))
 
     def get_value(self, index):
-        return self._data[tuple(self._to_base_indices(index))]
+        base_idx = self._to_base_indices(
+            np.array([_normalize_index(index)], dtype=np.intp)
+        )[0]
+        return self._data.get_value(base_idx)
 
 
 class FlattenedEncoding(LazyIndexMap):
@@ -857,15 +869,15 @@ class TransposedEncoding(LazyIndexMap):
         return tuple(shape[p] for p in self._perm)
 
     def _to_base_indices(self, indices):
-        return np.take(indices, self._perm, axis=-1)
+        return np.take(indices, self._inv_perm, axis=-1)
 
     def _from_base_indices(self, base_indices):
         try:
-            return np.take(base_indices, self._inv_perm, axis=-1)
+            return np.take(base_indices, self._perm, axis=-1)
         except TypeError:
             # windows sometimes tries to use wrong dtypes
             return np.take(
-                base_indices.astype(np.int64), self._inv_perm.astype(np.int64), axis=-1
+                base_indices.astype(np.int64), self._perm.astype(np.int64), axis=-1
             )
 
     @property
@@ -873,13 +885,10 @@ class TransposedEncoding(LazyIndexMap):
         return self._data.dense.transpose(self._perm)
 
     def gather(self, indices):
-        return self._data.gather(self._base_indices(indices))
+        return self.gather_nd(indices)
 
     def mask(self, mask):
         return self._data.mask(mask.transpose(self._inv_perm)).transpose(self._perm)
-
-    def get_value(self, index):
-        return self._data[tuple(self._base_indices(index))]
 
     @property
     def data(self):
@@ -913,11 +922,11 @@ class FlippedEncoding(LazyIndexMap):
             )
 
     def _to_base_indices(self, indices):
-        indices = indices.copy()
+        indices = np.array(indices, dtype=np.intp, copy=True)
         shape = self.shape
         for a in self._axes:
             indices[:, a] *= -1
-            indices[:, a] += shape
+            indices[:, a] += int(shape[a]) - 1
         return indices
 
     def _from_base_indices(self, base_indices):

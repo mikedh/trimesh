@@ -229,6 +229,106 @@ class EncodingTest(g.unittest.TestCase):
             self.assertTrue(cls.from_dense(empty).is_empty)
             self.assertFalse(cls.from_dense(not_empty).is_empty)
 
+    def test_get_value_and_lazy_index_maps(self):
+        arr = np.arange(24).reshape((2, 3, 4))
+        dense_arr = enc.DenseEncoding(arr)
+        sparse_arr = enc.SparseEncoding.from_dense(arr)
+        rle_arr = enc.RunLengthEncoding.from_dense(arr.reshape(-1)).reshape(arr.shape)
+        brle_arr = enc.BinaryRunLengthEncoding.from_dense(
+            (arr % 2 == 1).reshape(-1)
+        ).reshape(arr.shape)
+
+        # Direct get_value on occupied and zero cells across all base encodings
+        for encoding, expected in (
+            (dense_arr, arr),
+            (sparse_arr, arr),
+            (rle_arr, arr),
+            (brle_arr, arr % 2 == 1),
+        ):
+            for idx in ((0, 0, 0), (1, 2, 3), (0, 2, 1)):
+                assert encoding.get_value(idx) == expected[idx]
+            # Flattened 1D get_value (tuple, scalar, and 0-D ndarray index)
+            flat = encoding.flat
+            assert flat.get_value((5,)) == expected.reshape(-1)[5]
+            assert flat.get_value(5) == expected.reshape(-1)[5]
+            assert flat.get_value(np.array(5)) == expected.reshape(-1)[5]
+
+        # Fractional coordinates should be rejected rather than truncated
+        for encoding in (dense_arr, sparse_arr, rle_arr, sparse_arr.transpose((1, 2, 0))):
+            with g.pytest.raises(TypeError):
+                encoding.get_value((-0.5, 0, 0))
+
+        # Mixed integer types (e.g. uint64 + int) should not coerce to float
+        mixed_idx = (np.uint64(1), 2, 0)
+        for encoding, expected in (
+            (dense_arr, arr),
+            (sparse_arr, arr),
+            (rle_arr, arr),
+            (brle_arr, arr % 2 == 1),
+            (enc.TransposedEncoding(dense_arr, (0, 1, 2)), arr),
+        ):
+            assert encoding.get_value(mixed_idx) == expected[1, 2, 0]
+
+        # Sparse scalar get_value on a large grid should use scalar CSC lookup
+        large_sparse = enc.SparseEncoding(
+            np.array([[100, 100, 100]], dtype=np.intp),
+            np.array([True], dtype=bool),
+            shape=(200, 200, 200),
+        )
+        assert bool(large_sparse.get_value((100, 100, 100))) is True
+        assert bool(large_sparse.get_value((0, 0, 0))) is False
+
+        # Inferred uint64 shape should flip cleanly without float promotion
+        inferred_u64 = enc.SparseEncoding(
+            sparse_arr.sparse_indices.astype(np.uint64),
+            sparse_arr.sparse_values,
+        )
+        flipped_u64 = inferred_u64.flip(0)
+        np.testing.assert_equal(flipped_u64.dense, np.flip(arr, 0))
+        assert flipped_u64.get_value((0, 2, 3)) == np.flip(arr, 0)[0, 2, 3]
+        np.testing.assert_equal(
+            np.flip(arr, 0)[tuple(flipped_u64.sparse_indices.T)],
+            flipped_u64.sparse_values,
+        )
+
+        # Non-involution transpose (1, 2, 0) where perm != inv_perm
+        perm = (1, 2, 0)
+        t_expected = arr.transpose(perm)
+        for t in (
+            dense_arr.transpose(perm),
+            enc.TransposedEncoding(dense_arr, perm),
+            sparse_arr.transpose(perm),
+            rle_arr.transpose(perm),
+        ):
+            assert t.shape == t_expected.shape
+            np.testing.assert_equal(t.dense, t_expected)
+            for idx in ((0, 0, 0), (2, 3, 1), (1, 0, 1)):
+                assert t.get_value(idx) == t_expected[idx]
+            pts = np.array([[2, 3, 1], [0, 1, 0], [1, 2, 1]])
+            np.testing.assert_equal(t.gather_nd(pts), t_expected[tuple(pts.T)])
+            if isinstance(t, enc.TransposedEncoding):
+                np.testing.assert_equal(t.gather(pts), t_expected[tuple(pts.T)])
+            # sparse_indices and sparse_values must match t_expected
+            si = t.sparse_indices
+            np.testing.assert_equal(t_expected[tuple(si.T)], t.sparse_values)
+
+        # Flipped encoding: get_value, gather_nd, sparse_indices, and uint8 indices
+        f_expected = np.flip(np.flip(arr, 0), 2)
+        sparse_u8 = enc.SparseEncoding(
+            sparse_arr.sparse_indices.astype(np.uint8),
+            sparse_arr.sparse_values,
+            shape=arr.shape,
+        )
+        for encoding in (dense_arr, sparse_arr, sparse_u8, rle_arr):
+            f = encoding.flip((0, 2))
+            np.testing.assert_equal(f.dense, f_expected)
+            for idx in ((0, 0, 0), (1, 2, 3), (0, 1, 2)):
+                assert f.get_value(idx) == f_expected[idx]
+            pts = np.array([[0, 0, 0], [1, 2, 3], [0, 1, 2]], dtype=np.uint8)
+            np.testing.assert_equal(f.gather_nd(pts), f_expected[tuple(pts.T)])
+            si = f.sparse_indices
+            np.testing.assert_equal(f_expected[tuple(si.T)], f.sparse_values)
+
 
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
