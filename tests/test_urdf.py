@@ -30,6 +30,24 @@ class URDFTest(g.unittest.TestCase):
         # remove temporary directory
         g.shutil.rmtree(out_dir)
 
+    def test_scale(self):
+        from xml.etree import ElementTree
+
+        from trimesh.exchange import urdf
+
+        # the same bar in millimeters and in meters, with the same mass
+        bar = g.trimesh.creation.box(extents=[100, 20, 10])
+        meters = g.trimesh.creation.box(extents=[0.1, 0.02, 0.01])
+        meters.density = bar.mass / meters.volume
+
+        with g.TemporaryDirectory() as directory:
+            urdf.export_urdf(bar, g.os.path.join(directory, "bar"), scale=0.001)
+            root = ElementTree.parse(g.os.path.join(directory, "bar", "bar.urdf"))
+
+        inertia = root.find(".//inertia").attrib
+        diagonal = [float(inertia[k]) for k in ("ixx", "iyy", "izz")]
+        assert g.np.allclose(diagonal, meters.moment_inertia.diagonal(), rtol=0.01)
+
 
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
