@@ -209,7 +209,8 @@ def ray_triangle_id(
     """
     triangles = np.asanyarray(triangles, dtype=np.float64)
     ray_origins = np.asanyarray(ray_origins, dtype=np.float64)
-    ray_directions = np.asanyarray(ray_directions, dtype=np.float64)
+    # Ray bounds and intersection tolerances assume unit directions.
+    ray_directions = util.unitize(np.asanyarray(ray_directions, dtype=np.float64))
 
     # if we didn't get passed an r-tree for the bounds of each
     # triangle create one here
