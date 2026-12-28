@@ -727,14 +727,21 @@ class Scene(Geometry3D):
           Distance from centroid
         center : (3,) float
           Point camera should be center on
+        resolution : (2,) int
+          Image size in pixels as (width, height)
+        fov : (2,) float
+          Field of view (fovx, fovy) in degrees. If not passed fovy is
+          45 and fovx follows the resolution so that pixels are square.
         """
-
-        if fov is None:
+        fov_default = fov is None
+        if fov_default:
             fov = np.array([60, 45])
 
         # if no geometry nothing to set camera to
         if len(self.geometry) == 0:
             self._camera = cameras.Camera(fov=fov)
+            if fov_default:
+                self._camera._square_fov()
             self.graph[self._camera.name] = np.eye(4)
             return self._camera
         # set with no rotation by default
@@ -753,6 +760,9 @@ class Scene(Geometry3D):
         else:
             # create a new camera object
             self._camera = cameras.Camera(fov=fov, resolution=resolution)
+
+        if fov_default:
+            self._camera._square_fov()
 
         self.graph[self._camera.name] = transform
 

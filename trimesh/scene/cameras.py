@@ -43,6 +43,8 @@ class Camera:
 
         # store whether or not we computed the focal length
         self._focal_computed = False
+        # store whether the horizontal FOV follows the aspect ratio
+        self._fov_square = False
 
         # set the passed (2,) float focal length
         self.focal = focal
@@ -70,13 +72,15 @@ class Camera:
             intrinsic = {"fov": copy.deepcopy(self.fov)}
         else:
             intrinsic = {"focal": copy.deepcopy(self.focal)}
-        return Camera(
+        copied = Camera(
             name=copy.deepcopy(self.name),
             resolution=copy.deepcopy(self.resolution),
             z_near=self.z_near,
             z_far=self.z_far,
             **intrinsic,
         )
+        copied._fov_square = self._fov_square
+        return copied
 
     @property
     def resolution(self):
@@ -108,6 +112,8 @@ class Camera:
         # unset computed value that depends on the other plus resolution
         if self._focal_computed:
             self._focal = None
+            if self._fov_square:
+                self._square_fov()
         else:
             # fov must be computed
             self._fov = None
@@ -221,6 +227,8 @@ class Camera:
             # this is necessary so changes to resolution can reset the
             # computed quantity without changing the explicitly set quantity
             self._focal_computed = True
+            # an FOV which was passed is never altered
+            self._fov_square = False
             values = np.asanyarray(values, dtype=np.float64)
             if values.shape != (2,):
                 raise ValueError("fov length must be (2,) int")
@@ -229,6 +237,20 @@ class Camera:
             self._fov = values
             # fov overrides focal
             self._focal = None
+
+    def _square_fov(self):
+        """
+        Set the horizontal FOV from the vertical FOV and aspect ratio so
+        that pixels are square, which is what `SceneViewer` draws.
+
+        This is repeated every time the resolution changes
+        until an FOV or focal length is explicitly set.
+        """
+        vertical = self.fov[1]
+        aspect = self.resolution[0] / self.resolution[1]
+        horizontal = np.arctan(np.tan(np.radians(vertical / 2.0)) * aspect)
+        self.fov = (2.0 * np.degrees(horizontal), vertical)
+        self._fov_square = True
 
     def to_rays(self):
         """

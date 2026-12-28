@@ -36,6 +36,29 @@ class ViewerTest(g.unittest.TestCase):
 
         assert len(png) > 0
 
+    def test_camera_rays(self):
+        if not g.include_rendering:
+            return
+        from PIL import Image
+        from pyglet import gl
+
+        # a wide mesh so there is something near the left and right edges
+        mesh = g.trimesh.creation.box(extents=[4, 1, 1])
+        scene = mesh.scene()
+        window_conf = gl.Config(double_buffer=True, depth_size=24)
+        png = scene.save_image(resolution=[320, 180], window_conf=window_conf)
+        image = Image.open(g.trimesh.util.wrap_as_stream(png)).convert("L")
+        # index as (x, y) from the bottom left on a white background
+        drawn = g.np.asarray(image)[::-1].T != 255
+
+        origins, vectors, pixels = scene.camera_rays()
+        hit = g.np.zeros(drawn.shape, dtype=bool)
+        hit[tuple(pixels.T)] = mesh.ray.intersects_any(origins, vectors)
+        # rays should hit exactly the pixels where the mesh was drawn
+        # other than rasterization differences along the silhouette
+        assert drawn.any()
+        assert (drawn != hit).mean() < 1e-3
+
     def test_methods(self):
         if not g.include_rendering:
             return

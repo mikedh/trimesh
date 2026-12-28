@@ -39,6 +39,40 @@ def test_copy_clipping(scene):
     assert camera.z_near == 0.5
 
 
+@pytest.mark.parametrize("resolution", [None, (640, 480), (1280, 660), (480, 640)])
+def test_default_rays_match_viewer(resolution):
+    scene = g.trimesh.Scene(g.trimesh.creation.box())
+    scene.set_camera(angles=(0.3, 0.2, 0.1))
+    if resolution is not None:
+        # the viewer sets resolution after the camera has been created
+        scene.camera.resolution = resolution
+
+    for current in (scene, scene.copy()):
+        origins, vectors, pixels = current.camera_rays()
+        # project a point on every ray into window coordinates using the
+        # `gluPerspective(fov[1], width / height)` that `SceneViewer` draws with
+        points = g.trimesh.transform_points(
+            origins + vectors, np.linalg.inv(current.camera_transform)
+        )
+        width, height = current.camera.resolution
+        focal = (height / 2.0) / np.tan(np.radians(current.camera.fov[1] / 2.0))
+        window = focal * points[:, :2] / -points[:, 2:] + [width / 2.0, height / 2.0]
+        # every ray has to go through the center of its own pixel
+        np.testing.assert_allclose(window, pixels + 0.5, atol=1e-6)
+
+
+def test_explicit_intrinsics_kept():
+    # intrinsics which were passed have to survive a resolution change
+    camera = g.trimesh.Scene(g.trimesh.creation.box()).camera
+    camera.fov = (60, 45)
+    camera.resolution = (1280, 660)
+    np.testing.assert_array_equal(camera.fov, (60, 45))
+
+    camera.K = [[600, 0, 320], [0, 700, 240], [0, 0, 1]]
+    camera.resolution = (1280, 660)
+    np.testing.assert_allclose(camera.K, [[600, 0, 640], [0, 700, 330], [0, 0, 1]])
+
+
 class CameraTests(g.unittest.TestCase):
     def test_angles(self):
         for resolution in [(1, 1), (4, 3), (7, 5)]:
