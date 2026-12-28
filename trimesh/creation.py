@@ -254,6 +254,72 @@ def extrude_polygon(
     return mesh
 
 
+def _sweep_frames(path: NDArray, angles: NDArray | None, closed: bool) -> NDArray:
+    """Return the two in-plane axes of each parallel-transported slice."""
+    vector = np.diff(path, axis=0)
+    length = util.row_norm(vector)
+    if not np.isfinite(length).all() or (length < tol.merge).any():
+        raise ValueError("Path must have finite, distinct consecutive points")
+    vector /= length[:, None]
+
+    # Bisect the incident segments, sharing a plane at both ends of a loop.
+    normal = np.vstack((vector[0], vector[:-1] + vector[1:], vector[-1]))
+    if closed:
+        normal[[0, -1]] = vector[0] + vector[-1]
+    normal, valid = util.unitize(normal, check_valid=True)
+    if not valid.all():
+        raise ValueError("Path reverses direction at a vertex")
+
+    # Preserve the initial azimuth (or +X at either pole). Elsewhere
+    # project +X into the slice near the poles to avoid a tiny reference.
+    u = np.cross(normal, [0.0, 0.0, 1.0])
+    polar = np.abs(normal[:, 2]) > 0.9
+    polar[0] = np.linalg.norm(u[0]) < tol.merge
+    if closed:
+        # Measure the residual roll in the same basis at both ends.
+        polar[-1] = polar[0]
+    u[polar] = [1.0, 0.0, 0.0]
+    v = util.unitize(np.cross(normal, u))
+    u = np.cross(v, normal)
+
+    # The shortest rotation between normals is two reflections, first
+    # across the old slice (which leaves u fixed), then across the plane
+    # perpendicular to their bisector.
+    bisector = normal[:-1] + normal[1:]
+    norm = util.row_norm(bisector)
+    opposite = norm < tol.zero
+    norm[opposite] = np.inf
+    bisector /= norm[:, None]
+    moved = u[:-1] - 2 * util.diagonal_dot(u[:-1], bisector)[:, None] * bisector
+
+    # Measure the transported axis in the next reference basis. In-plane
+    # rotations add, so a cumulative sum transports the entire frame.
+    roll = np.zeros(len(path))
+    step = np.arctan2(util.diagonal_dot(moved, v[1:]), util.diagonal_dot(moved, u[1:]))
+    if opposite.any():
+        # At a half turn keep the transported X, not the temporary u.
+        # Reversing the normal negates the incoming roll: r' = step - r.
+        sign = np.where(opposite, -1, 1).cumprod()
+        roll[1:] = sign * np.cumsum(sign * step)
+    else:
+        roll[1:] = np.cumsum(step)
+    if closed:
+        # Spread the shortest residual rotation uniformly by arc length.
+        distance = np.concatenate(([0.0], length.cumsum()))
+        residual = np.arctan2(np.sin(roll[-1]), np.cos(roll[-1]))
+        roll -= residual * (distance / distance[-1])
+    if angles is not None:
+        # Positive user angles rotate clockwise about the slice normal.
+        roll -= angles
+
+    x = np.cos(roll)[:, None] * u + np.sin(roll)[:, None] * v
+    axes = np.stack((x, np.cross(normal, x)), axis=1)
+    if tol.strict:
+        assert np.allclose(np.cross(axes[:, 0], axes[:, 1]), normal)
+        assert np.allclose(axes @ axes.swapaxes(1, 2), np.eye(2))
+    return axes
+
+
 def sweep_polygon(
     polygon: "Polygon",
     path: ArrayLike,
@@ -277,10 +343,12 @@ def sweep_polygon(
     polygon : shapely.geometry.Polygon
       Profile to sweep along path
     path : (n, 3) float
-      A path in 3D
+      A path in 3D with distinct consecutive points and no 180 degree turns.
     angles : (n,) float
-      Optional rotation angle relative to prior vertex
-      at each vertex.
+      Clockwise roll in radians at each vertex relative to the frame
+      obtained by parallel transport. Connected loops distribute the
+      residual rotation by arc length before applying this roll. For a
+      smooth seam, match the first and last angles modulo 2*pi.
     cap
       If an open path is passed apply a cap to both ends.
     connect
@@ -298,21 +366,27 @@ def sweep_polygon(
     """
 
     path = np.asanyarray(path, dtype=np.float64)
-    if not util.is_shape(path, (-1, 3)):
-        raise ValueError("Path must be (n, 3)!")
+    if not util.is_shape(path, (-1, 3)) or len(path) < 2:
+        raise ValueError("Path must be (n, 3) with at least two points!")
 
     if angles is not None:
         angles = np.asanyarray(angles, dtype=np.float64)
         if angles.shape != (len(path),):
             raise ValueError(angles.shape)
-    else:
-        # set all angles to zero
-        angles = np.zeros(len(path), dtype=np.float64)
 
-    # check to see if path is closed i.e. first and last vertex are the same
-    closed = np.linalg.norm(path[0] - path[-1]) < tol.merge
+    closed = connect and np.linalg.norm(path[0] - path[-1]) < tol.merge
+    axes = _sweep_frames(path, angles, closed)
+
     # Extract 2D vertices and triangulation
     vertices_2D, faces_2D = triangulate_polygon(polygon, **triangulation)
+
+    # Directed boundary edges determine the wall winding, including holes.
+    # Orient each triangle counterclockwise before extracting those edges.
+    a, b, c = vertices_2D[faces_2D].transpose(1, 0, 2)
+    flip = _cross_2d(b - a, c - a) < 0
+    if flip.any():
+        faces_2D = faces_2D.copy()
+        faces_2D[flip] = faces_2D[flip, ::-1]
 
     # stack the `(n, 3)` faces into `(3 * n, 2)` edges
     edges = faces_to_edges(faces_2D)
@@ -322,88 +396,12 @@ def sweep_polygon(
     edges_unique = grouping.group_rows(np.sort(edges, axis=1), require_count=1)
     # subset the vertices to only ones included in the boundary
     unique, inverse = np.unique(edges[edges_unique].reshape(-1), return_inverse=True)
-    # take only the vertices in the boundary
-    # and stack them with zeros and ones so we can use dot
-    # products to transform them all over the place
-    vertices_tf = np.column_stack(
-        (vertices_2D[unique], np.zeros(len(unique)), np.ones(len(unique)))
-    )
-    # the indices of vertices_tf
     boundary = inverse.reshape((-1, 2))
 
-    # now create the normals for the plane each slice will lie on
-    # consider the simple path with 3 vertices and therefore 2 vectors:
-    # - the first plane will be exactly along the first vector
-    # - the second plane will be the average of the two vectors
-    # - the last plane will be exactly along the last vector
-    # and each plane origin will be the corresponding vertex on the path
-    vector = util.unitize(path[1:] - path[:-1])
-    # unitize instead of / 2 as they may be degenerate / zero
-    vector_mean = util.unitize(vector[1:] + vector[:-1])
-    # collect the vectors into plane normals
-    normal = np.concatenate([[vector[0]], vector_mean, [vector[-1]]], axis=0)
-
-    if closed and connect:
-        # if we have a closed loop average the first and last planes
-        normal[0] = util.unitize(normal[[0, -1]].mean(axis=0))
-
-    # planes should have one unit normal and one vertex each
-    assert normal.shape == path.shape
-
-    # get the spherical coordinates for the normal vectors
-    theta, phi = util.vector_to_spherical(normal).T
-
-    # collect the trig values into numpy arrays we can compose into matrices
-    cos_theta, sin_theta = np.cos(theta), np.sin(theta)
-    cos_phi, sin_phi = np.cos(phi), np.sin(phi)
-    cos_roll, sin_roll = np.cos(angles), np.sin(angles)
-
-    # we want a rotation which will be the identity for a Z+ vector
-    # this was constructed and unrolled from the following sympy block
-    # theta, phi, roll = sp.symbols("theta phi roll")
-    # matrix = (
-    #     tf.rotation_matrix(roll, [0, 0, 1]) @
-    #     tf.rotation_matrix(phi, [1, 0, 0]) @
-    #     tf.rotation_matrix((sp.pi / 2) - theta, [0, 0, 1])
-    # ).inv()
-    # matrix.simplify()
-
-    # shorthand for stacking
-    zeros = np.zeros(len(theta))
-    ones = np.ones(len(theta))
-
-    # stack initially as one unrolled matrix per row
-    transforms = np.column_stack(
-        [
-            -sin_roll * cos_phi * cos_theta + sin_theta * cos_roll,
-            sin_roll * sin_theta + cos_phi * cos_roll * cos_theta,
-            sin_phi * cos_theta,
-            path[:, 0],
-            -sin_roll * sin_theta * cos_phi - cos_roll * cos_theta,
-            -sin_roll * cos_theta + sin_theta * cos_phi * cos_roll,
-            sin_phi * sin_theta,
-            path[:, 1],
-            sin_phi * sin_roll,
-            -sin_phi * cos_roll,
-            cos_phi,
-            path[:, 2],
-            zeros,
-            zeros,
-            zeros,
-            ones,
-        ]
-    ).reshape((-1, 4, 4))
-
-    if tol.strict:
-        # make sure that each transform moves the Z+ vector to the requested normal
-        for n, matrix in zip(normal, transforms):
-            check = tf.transform_points([[0.0, 0.0, 1.0]], matrix, translate=False)[0]
-            assert np.allclose(check, n)
-
-    # apply transforms to prebaked homogeneous coordinates
-    vertices_3D = np.concatenate(
-        [np.dot(vertices_tf, matrix.T) for matrix in transforms], axis=0
-    )[:, :3]
+    # Apply every slice frame to the 2D boundary, then translate along the path.
+    vertices_3D = vertices_2D[unique] @ axes
+    vertices_3D += path[:, None, :]
+    vertices_3D = vertices_3D.reshape((-1, 3))
 
     # now construct the faces with one group of boundary faces per slice
     stride = len(unique)
@@ -413,35 +411,34 @@ def sweep_polygon(
     ).reshape((-1, 3))
 
     # offset the slices
-    faces = [faces_slice + offset for offset in np.arange(len(path) - 1) * stride]
+    offsets = np.arange(len(path) - 1) * stride
+    faces = (faces_slice + offsets[:, None, None]).reshape((-1, 3))
 
-    # connect only applies to closed paths
-    if closed and connect:
-        # the last slice will not be required
-        max_vertex = (len(path) - 1) * stride
-        # clip off the duplicated vertices
-        vertices_3D = vertices_3D[:max_vertex]
-        # apply the modulus in-place to a conservative subset
-        faces[-1] %= max_vertex
+    if closed:
+        # Connect the final strip back to the first slice.
+        vertices_3D = vertices_3D[:-stride]
+        faces[-len(faces_slice) :] %= len(vertices_3D)
     elif cap:
-        # these are indices of `vertices_2D` that were not on the boundary
-        # which can happen for triangulation algorithms that added vertices
-        # we don't currently support that but you could append the unconsumed
-        # vertices and then update the mapping below to reflect that
-        unconsumed = set(unique).difference(faces_2D.ravel())
-        if len(unconsumed) > 0:
-            raise NotImplementedError("triangulation added vertices: no logic to cap!")
+        # Reuse the first and last boundary rings for the two caps.
+        mapped = np.zeros((2, len(vertices_2D)), dtype=np.int64)
+        mapped[0, unique] = np.arange(stride)
+        mapped[1, unique] = mapped[0, unique] + len(vertices_3D) - stride
 
-        # map the 2D faces to the order we used
-        mapped = np.zeros(unique.max() + 2, dtype=np.int64)
-        mapped[unique] = np.arange(len(unique))
+        # Only project referenced interior vertices, and only at the ends.
+        # A triangulator may also return unused closing vertices.
+        interior = np.zeros(len(vertices_2D), dtype=bool)
+        interior[faces_2D] = True
+        interior[unique] = False
+        if interior.any():
+            extra = vertices_2D[interior] @ axes[[0, -1]] + path[[0, -1], None]
+            extra = extra.reshape((-1, 3))
+            mapped[:, interior] = len(vertices_3D) + np.arange(len(extra)).reshape(
+                (2, -1)
+            )
+            vertices_3D = np.vstack((vertices_3D, extra))
 
-        # now should correspond to the first vertex block
-        cap_zero = mapped[faces_2D]
-        # winding will be along +Z so flip for the bottom cap
-        faces.append(np.fliplr(cap_zero))
-        # offset the end cap
-        faces.append(cap_zero + stride * (len(path) - 1))
+        start, end = mapped[:, faces_2D]
+        faces = np.vstack((faces, np.fliplr(start), end))
 
     if kwargs is None:
         kwargs = {}
@@ -451,9 +448,6 @@ def sweep_polygon(
         # so we don't need to run an expensive verex merge
         kwargs["process"] = False
 
-    # stack the faces used
-    faces = np.concatenate(faces, axis=0)
-
     # generate the mesh from the face data
     mesh = Trimesh(vertices=vertices_3D, faces=faces, **kwargs)
 
@@ -461,13 +455,12 @@ def sweep_polygon(
         # we should not have included any unused vertices
         assert len(np.unique(faces)) == len(vertices_3D)
 
-        if cap:
-            # mesh should always be a volume if cap is true
+        if cap or closed:
+            assert mesh.volume > 0.0
             assert mesh.is_volume
-
-        if closed and connect:
-            assert mesh.is_volume
-            assert mesh.body_count == 1
+        if closed:
+            # Without end caps each interior ring sweeps a separate surface.
+            assert mesh.body_count == 1 + len(polygon.interiors)
 
     return mesh
 
