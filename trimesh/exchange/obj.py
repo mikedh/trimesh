@@ -834,7 +834,7 @@ def export_obj(
       Include vertex normals in export. If None
       will only be included if vertex normals are in cache.
     include_color : bool
-      Include vertex color in export
+      Include vertex colors, with alpha if any vertex is not fully opaque
     include_texture : bool
       Include `vt` texture in file text
     return_texture : bool
@@ -889,16 +889,17 @@ def export_obj(
     for current in meshes:
         # we are going to reference face_formats with this
         face_type = ["v"]
-        # OBJ includes vertex color as RGB elements on the same line
+        # OBJ vertex colors follow the coordinates on the same line
         if (
             include_color
             and current.visual.kind in ["vertex", "face"]
             and len(current.visual.vertex_colors)
         ):
-            # create a stacked blob with position and color
-            v_blob = np.column_stack(
-                (current.vertices, to_float(current.visual.vertex_colors[:, :3]))
-            )
+            colors = current.visual.vertex_colors
+            # Keep the usual RGB format for fully opaque meshes.
+            if colors[:, 3].min() == 255:
+                colors = colors[:, :3]
+            v_blob = np.column_stack((current.vertices, to_float(colors)))
         else:
             # otherwise just export vertices
             v_blob = current.vertices

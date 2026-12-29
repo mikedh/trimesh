@@ -190,6 +190,16 @@ def test_vertex_color():
     assert (mesh.visual.vertex_colors == rec.visual.vertex_colors).all()
 
 
+@g.pytest.mark.parametrize("alpha, channels", [(255, 3), (128, 4)])
+def test_export_vertex_alpha(alpha, channels):
+    mesh = g.trimesh.creation.box()
+    mesh.visual.face_colors = [120, 40, 20, 255]
+    mesh.visual.face_colors[0, 3] = alpha
+    _, vertices, _ = simple_load(mesh.export(file_type="obj"))
+    assert vertices.shape[1] == 3 + channels
+    assert g.np.allclose(vertices[:, 3:], mesh.visual.vertex_colors[:, :channels] / 255)
+
+
 def test_single_vn():
     """
     Make sure files with a single VN load.
