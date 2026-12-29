@@ -488,7 +488,8 @@ class GLTFTest(g.unittest.TestCase):
             ]
 
         cloud = g.trimesh.PointCloud(
-            [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1]]
+            [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1]],
+            colors=g.np.arange(24, dtype=g.np.uint8).reshape((6, 4)),
         )
         return gltf.export_glb(g.trimesh.Scene(cloud), buffer_postprocessor=replace)
 
@@ -1124,6 +1125,14 @@ class GLTFTest(g.unittest.TestCase):
         assert s.geometry["Cesium_Milk_Truck"].metadata["from_gltf_primitive"]
 
     def test_points(self):
+        # Indexed points may repeat vertices or skip them entirely.
+        glb = self.primitives_glb([(g.trimesh.exchange.gltf._GL_POINTS, [4, 0, 4])])
+        (loaded,) = g.from_glb_bytes(glb).geometry.values()
+        assert g.np.array_equal(loaded.vertices, [[1, 0, 1], [0, 0, 0], [1, 0, 1]])
+        assert g.np.array_equal(
+            loaded.colors, [[16, 17, 18, 19], [0, 1, 2, 3], [16, 17, 18, 19]]
+        )
+
         # test a simple pointcloud export-import cycle
         points = g.np.arange(30).reshape((-1, 3))
 
