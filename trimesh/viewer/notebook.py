@@ -24,8 +24,8 @@ def scene_to_html(scene, escape_quotes: bool = False) -> str:
     scene : trimesh.Scene
       Source geometry
     escape_quotes
-      If true, replaces quotes '"' with '&quot;' so that the
-      HTML is valid inside a `srcdoc` property.
+      If true, escapes '&' and '"' so that the HTML
+      is valid inside a `srcdoc` property.
 
     Returns
     --------------
@@ -51,7 +51,7 @@ def scene_to_html(scene, escape_quotes: bool = False) -> str:
     html = base.replace("$B64GLTF", encoded)
 
     if escape_quotes:
-        return html.replace('"', "&quot;")
+        return html.replace("&", "&amp;").replace('"', "&quot;")
 
     return html
 
@@ -89,7 +89,7 @@ def scene_to_notebook(scene, height=500, **kwargs):
             [
                 '<div><iframe srcdoc="{srcdoc}"',
                 'width="100%" height="{height}px"',
-                'style="border:none;"></iframe></div>',
+                'style="border:none;" allowfullscreen></iframe></div>',
             ]
         ).format(srcdoc=srcdoc, height=height)
     )
@@ -126,7 +126,7 @@ def scene_to_mo_notebook(scene, height=500, **kwargs):
             [
                 '<div><iframe srcdoc="{srcdoc}"',
                 'width="100%" height="{height}px"',
-                'style="border:none;"></iframe></div>',
+                'style="border:none;" allowfullscreen></iframe></div>',
             ]
         ).format(srcdoc=srcdoc, height=height)
     )

@@ -1,5 +1,5 @@
 import itertools
-import re
+import re  # noqa: TID251
 from collections import defaultdict, deque
 
 import numpy as np
@@ -150,8 +150,7 @@ def load_obj(
         # after it finds the first newline
         # passed as arg as it's not a kwarg in python2
         face_lines = [
-            i.split("\n", 1)[0].strip()
-            for i in re.split("^f", chunk, flags=re.MULTILINE)[1:]
+            i.split("\n", 1)[0].strip() for i in ("\n" + chunk).split("\nf")[1:]
         ]
 
         # check every face for mixed tri-quad-ngon

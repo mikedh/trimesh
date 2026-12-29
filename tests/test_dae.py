@@ -1,4 +1,4 @@
-import re
+import re  # noqa: TID251
 
 try:
     from . import generic as g

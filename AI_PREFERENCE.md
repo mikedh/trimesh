@@ -18,3 +18,7 @@ Before comitting, run a self-review. Merge likelyhood goes up dramatically for s
   - Also check the size of `N` and profile heavily with pyinstrument or similar! Clean vectorized numpy can still be very slow, for example cross products against every face are going to be slower than pretty much everything else.
 - Run an example of the code under `pyinstrument` and compare it to your changes. Also check if there ANY opportunities to reduce the size of the diff?
 - test corpus files must be from actual software, not inlined or string wangled. For DXF that is librecad/inkscape/autocad (the more commercial the more valuable this test data is). The only exception to this is SVG path strings.
+- Anything that adds a dependency will be automatically rejected.
+- The most compelling PR will reduce code, and come with benchmarks of a wide sweep of sample data, ideally comparing `trimesh:main` against the branch, AND against the "best-in-class" solution in any language, basically anything that compiles on Linux and is freely available.
+- Audit and remove any `_internal` "helper" methods. Single-use helpers are not allowed, and putting a prefix on it doesn't let it escape scrutiny.
+- Audit for function and class zoos: could this live as a small one line change on an owning class or method?

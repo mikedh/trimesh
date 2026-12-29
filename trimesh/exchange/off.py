@@ -1,5 +1,3 @@
-import re
-
 import numpy as np
 
 from ..geometry import triangulate_quads
@@ -26,9 +24,8 @@ def load_off(file_obj, **kwargs) -> dict:
     text = comment_strip(decode_text(text)).strip()
 
     # split the first key
-    _, header, raw = re.split("(COFF|OFF)", text, maxsplit=1)
-    if header.upper() not in ["OFF", "COFF"]:
-        raise NameError(f"Not an OFF file! Header was: `{header}`")
+    # which may be `OFF` or `COFF`
+    _, raw = text.split("OFF", 1)
 
     # split into lines and remove whitespace
     splits = [i.strip() for i in str.splitlines(str(raw))]
