@@ -192,9 +192,6 @@ def mesh_other(
         **kwargs,
     )
 
-    # convert to per- point distance average
-    cost /= len(points)
-
     # we picked the smaller mesh to construct the tree
     # on so we may have calculated a transform backwards
     # to save computation, so just invert matrix here
