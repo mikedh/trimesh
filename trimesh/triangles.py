@@ -260,14 +260,18 @@ def mass_properties(
     # so if this input set is transformed far from the
     # origin we don't get catastrophic cancellation
     # this should be good for scales up to 1e60
-    offset = np.zeros(3)
     if center_mass is None:
         # use a sampling-based approach to find an offset for
         # stability that is the center of the AABB of 10 triangles
         # in the mesh, so we don't eat an expensive giant `mean`
         sample = triangles[:: len(triangles) // 10 + 1].reshape((-1, 3))
         offset = (sample.min(axis=0) + sample.max(axis=0)) / 2.0
-        triangles = triangles - offset
+    else:
+        # integrate about the override, as the shift from the origin
+        # at the end is only valid if it goes to the actual centroid
+        offset = np.asarray(center_mass, dtype=np.float64)
+        center_mass = np.zeros(3)
+    triangles = triangles - offset
     if crosses is None:
         crosses = cross(triangles)
 

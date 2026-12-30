@@ -760,7 +760,7 @@ class Trimesh(Geometry3D):
           Moment of inertia in the requested frame.
         """
         # we'll need the inertia tensor and the center of mass
-        props = self.mass_properties
+        props = self._at_centroid().mass_properties
         # calculated moment of inertia is at the center of mass
         # so we want to offset our requested translation by that
         # center of mass
@@ -774,6 +774,21 @@ class Trimesh(Geometry3D):
             mass=props["mass"],
             parallel_axis=True,
         )
+
+    def _at_centroid(self) -> "Trimesh":
+        """
+        This mesh without an overridden center of mass, as the
+        parallel axis theorem only holds from the actual centroid.
+        """
+        # with no volume there is no centroid to go back to
+        if "center_mass" not in self._data or self.volume == 0.0:
+            return self
+        mesh = self._cache["at_centroid"]
+        if mesh is None:
+            mesh = self.copy(include_visual=False)
+            mesh._data.pop("center_mass")
+            self._cache["at_centroid"] = mesh
+        return mesh
 
     @cache_decorator
     def principal_inertia_components(self) -> NDArray[float64]:

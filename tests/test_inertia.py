@@ -508,6 +508,41 @@ def test_scene():
         )
 
 
+def test_center_mass_override():
+    # an overridden center of mass is only the point inertia is reported
+    # about, so check everything against the textbook tensor of a box
+    def truth(offset):
+        # parallel axis theorem from the actual centroid of the box
+        steiner = g.np.dot(offset, offset) * g.np.eye(3) - g.np.outer(offset, offset)
+        return mass * (g.np.diag([13.0, 10.0, 5.0]) / 12.0 + steiner)
+
+    mass = 15.0
+    override = g.np.array([1.0, 0.5, -0.2])
+    pose = g.tf.rotation_matrix(1.0, [0, 1, 1], [5, 4, 3])
+    stretch = pose @ g.np.diag([2.0, 3.0, 0.5, 1.0])
+    for center in ([0, 0, 0], [10, 0, 0], [-30, 200, 5]):
+        plain = g.trimesh.creation.box(extents=[1, 2, 3])
+        plain.density = mass / 6.0
+        plain.apply_translation(center)
+        mesh = plain.copy()
+        mesh.center_mass = center + override
+        assert g.np.isclose(mesh.mass, mass)
+        assert g.np.allclose(mesh.moment_inertia, truth(override))
+
+        # inertia in a fixed frame can't depend on the override
+        for frame in (g.np.eye(4), g.tf.translation_matrix(center), pose):
+            rotation = frame[:3, :3]
+            expected = rotation.T @ truth(frame[:3, 3] - center) @ rotation
+            assert g.np.allclose(mesh.moment_inertia_frame(frame), expected)
+            # check the same mesh as a stretched instance in a scene
+            a, b = (g.trimesh.Scene() for _ in range(2))
+            a.add_geometry(mesh, transform=stretch)
+            b.add_geometry(plain, transform=stretch)
+            assert g.np.allclose(
+                a.moment_inertia_frame(frame), b.moment_inertia_frame(frame)
+            )
+
+
 def test_points_inertia():
     # function we're testing
     inertia = g.trimesh.inertia.points_inertia

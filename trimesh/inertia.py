@@ -352,7 +352,11 @@ def scene_inertia(scene, transform: ArrayLike | None = None) -> NDArray[float64]
 
     # get the matrix ang geometry name for
     nodes = [graph[n] for n in graph.nodes_geometry]
-    nodes = [(m, geoms[g]) for m, g in nodes if hasattr(geoms[g], "moment_inertia_frame")]
+    nodes = [
+        (m, geoms[g]._at_centroid())
+        for m, g in nodes
+        if hasattr(geoms[g], "moment_inertia_frame")
+    ]
     # the transform of every instance into the requested frame
     matrix = np.linalg.inv(transform) @ np.reshape([m for m, _ in nodes], (-1, 4, 4))
     linear = matrix[:, :3, :3]
