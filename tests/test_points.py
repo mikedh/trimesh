@@ -4,6 +4,14 @@ except BaseException:
     import generic as g
 
 
+def test_major_axis_two_points():
+    direction = g.np.array([1.0, -2.0, 3.0])
+    axis = g.trimesh.points.major_axis([-direction, direction])
+    # Either sign represents the same axis.
+    direction /= g.np.linalg.norm(direction)
+    assert g.np.allclose(axis, direction) or g.np.allclose(axis, -direction)
+
+
 def test_pointcloud():
     """
     Test PointCloud object
