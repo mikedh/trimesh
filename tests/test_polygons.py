@@ -363,6 +363,20 @@ def test_polygons_full_none():
     assert g.np.isclose(full[1].area, square.area)
 
 
+def test_polygons_full_keyhole():
+    # a 10x10 square with a 4x4 hole drawn as a single loop
+    # which enters and leaves the hole along the same slit
+    ring = [(0, 5), (0, 0), (10, 0), (10, 10), (0, 10), (0, 5)]
+    ring += [(3, 5), (3, 7), (7, 7), (7, 3), (3, 3), (3, 5), (0, 5)]
+    # an ordinary 1x1 hole in its own loop
+    hole = [(1, 8), (2, 8), (2, 9), (1, 9), (1, 8)]
+    path = g.trimesh.load_path(g.np.array(ring, dtype=g.np.float64))
+    path += g.trimesh.load_path(g.np.array(hole, dtype=g.np.float64))
+    assert len(path.polygons_full) == 1
+    # used to drop the keyhole and return 99
+    assert g.np.isclose(path.area, 100 - 16 - 1)
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     test_polygon_sample()

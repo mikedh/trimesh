@@ -1255,6 +1255,8 @@ class Path2D(Path):
             children = [closed[child] for child in enclosure[root].keys()]
             # all polygons_closed are CCW, so for interiors reverse them
             holes = [np.array(p.exterior.coords)[::-1] for p in children if p is not None]
+            # a root loop that touches itself has interiors of its own
+            holes.extend(closed[root].interiors)
             # a single Polygon object
             shell = closed[root].exterior
             # create a polygon with interiors
