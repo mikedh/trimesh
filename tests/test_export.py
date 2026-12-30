@@ -223,6 +223,10 @@ class ExportTest(g.unittest.TestCase):
         as_dict = mesh.to_dict()
         back = g.trimesh.Trimesh(**as_dict, process=False)
         assert g.np.allclose(back.vertices, mesh.vertices)
+        # kwargs should be passed through when loading a dict
+        mesh.unmerge_vertices()
+        back = g.trimesh.load_mesh(mesh.to_dict(), process=False)
+        assert len(back.vertices) == len(mesh.faces) * 3
 
     def test_scene(self):
         # get a multi- mesh scene with a transform tree
