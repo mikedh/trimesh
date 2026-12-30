@@ -363,20 +363,30 @@ def get_vertices_normals(mesh):
 
 def dilate_slope(vertices, faces, normals, v, eps):
     """
-    Get the derivate of dilation scalar by the volume variation by finite differences
-    Thus, Vertices += vertex_normals*dilate_slope*(Initial_Volume - Srinked_Volume)
+    Estimate the normal displacement per unit change in mesh volume.
+
+    A trial displacement of ``eps`` along each vertex normal gives a new
+    volume ``v2``. To approximate the displacement needed to reach a target
+    volume, multiply the returned slope by ``target_volume - v``.
+
     Parameters
-      -------------
-      mesh : trimesh.Trimesh
-        Input geometry
-      vertices: mesh.vertices
-      faces: mesh.faces
-      normals: array
-        vertices normals
-      Returns
-      ----------
-      dilate_slope: float
-        derivative
+    ----------
+    vertices : (n, 3) float
+        Vertex positions before the trial displacement.
+    faces : (m, 3) int
+        Vertex indices for each triangle.
+    normals : (n, 3) float
+        Unit normal at each vertex.
+    v : float
+        Signed volume of the mesh at the supplied vertex positions.
+    eps : float
+        Trial distance along each normal, in the same units as the vertices.
+
+    Returns
+    -------
+    slope : float
+        Inverse finite difference ``eps / (v2 - v)``, in units of distance
+        per unit volume. The trial displacement must change the volume.
     """
 
     # finite difference derivative
