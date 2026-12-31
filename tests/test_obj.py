@@ -84,6 +84,15 @@ def test_obj_groups_split():
         assert len(scene.geometry) == truth
 
 
+def test_obj_zero_index():
+    # Exporting a -1 vertex reference writes an invalid OBJ index of zero.
+    mesh = g.trimesh.creation.box()
+    mesh.faces[0, 0] = -1
+    data = mesh.export(file_type="obj", include_normals=False)
+    with g.pytest.raises(ValueError):
+        g.trimesh.load(g.io.StringIO(data), file_type="obj")
+
+
 def test_obj_negative_indices():
     # a wavefront file with negative indices
     mesh = g.get_mesh("negative_indices.obj", merge_tex=True, merge_norm=True)

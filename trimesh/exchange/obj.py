@@ -165,9 +165,6 @@ def load_obj(
             array = np.fromstring(
                 " ".join(face_lines).replace("/", " "), sep=" ", dtype=np.int64
             )
-            # also wavefront is 1-indexed (vs 0-indexed) so offset
-            # only applies to positive indices
-            array[array > 0] -= 1
 
             # everything is a nice 2D array
             faces, faces_tex, faces_norm = _parse_faces_vectorized(
@@ -181,6 +178,14 @@ def load_obj(
             #  '32303/2469 32304/2469 32305/2469',
             log.debug("faces have mixed data: using slow fallback!")
             faces, faces_tex, faces_norm = _parse_faces_fallback(face_lines)
+
+        # Check before index 1 becomes 0 and masks an invalid vertex reference.
+        if (faces == 0).any():
+            raise ValueError("OBJ vertex indices cannot be zero")
+        # Positive OBJ indices start at one. Negative indices are relative.
+        for indices in (faces, faces_tex, faces_norm):
+            if indices is not None:
+                indices -= indices > 0
 
         # build name from components
         name_parts = []
@@ -544,17 +549,13 @@ def _parse_faces_fallback(lines):
             except BaseException:
                 pass
 
-    # shape into triangles and switch to 0-indexed
-    # 0-indexing only applies to positive indices
+    # shape into triangles
     faces = np.array(v, dtype=np.int64).reshape((-1, 3))
-    faces[faces > 0] -= 1
     faces_tex, normals = None, None
     if len(vt) == len(v):
         faces_tex = np.array(vt, dtype=np.int64).reshape((-1, 3))
-        faces_tex[faces_tex > 0] -= 1
     if len(vn) == len(v):
         normals = np.array(vn, dtype=np.int64).reshape((-1, 3))
-        normals[normals > 0] -= 1
 
     return faces, faces_tex, normals
 

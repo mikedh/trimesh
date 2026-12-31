@@ -340,6 +340,13 @@ class PlyTest(g.unittest.TestCase):
         p = next(iter(s.geometry.values()))
         assert p.vertices.shape == (1000, 3)
 
+    def test_truncated_header(self):
+        data = g.trimesh.creation.box().export(file_type="ply", encoding="ascii")
+        for prefix in (b"format ascii 1.0", b"property float", b"property list uchar"):
+            end = data.index(prefix) + len(prefix)
+            with self.assertRaises(ValueError):
+                g.trimesh.load(g.io.BytesIO(data[:end]), file_type="ply")
+
     def test_property_before_element(self):
         # a PLY header with a property line before any element declaration used
         # to reference an unset local and raise an UnboundLocalError; it should

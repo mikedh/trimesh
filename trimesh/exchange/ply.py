@@ -492,10 +492,12 @@ def _parse_header(file_obj):
 
     while True:
         raw = file_obj.readline()
-        if raw is None:
+        if not raw:
             raise ValueError("Header not terminated properly!")
         raw = raw.decode("utf-8").strip()
         line = raw.split()
+        if not line:
+            continue
 
         # we're done
         if "end_header" in line:
@@ -505,8 +507,11 @@ def _parse_header(file_obj):
         if "element" in line[0]:
             # we got a new element so add it
             name, length = line[1:]
+            count = int(length)
+            if count < 0:
+                raise ValueError("Negative PLY element count")
             elements[name] = {
-                "length": int(length),
+                "length": count,
                 "properties": collections.OrderedDict(),
             }
         # a property is a member of an element
@@ -518,16 +523,18 @@ def _parse_header(file_obj):
                 raise ValueError("Property defined before any element!")
             # is the property a simple single value, like:
             # `property float x`
-            if len(line) == 3:
+            if len(line) == 3 and line[1] != "list":
                 dtype, field = line[1:]
                 elements[name]["properties"][str(field)] = endian + _dtypes[dtype]
             # is the property a painful list, like:
             # `property list uchar int vertex_indices`
-            elif "list" in line[1]:
+            elif len(line) == 5 and line[1] == "list":
                 dtype_count, dtype, field = line[2:]
                 elements[name]["properties"][str(field)] = (
                     endian + _dtypes[dtype_count] + ", ($LIST,)" + endian + _dtypes[dtype]
                 )
+            else:
+                raise ValueError("Invalid PLY property declaration")
         # referenced as a file name
         elif "texturefile" in raw.lower():
             # textures come listed like:
