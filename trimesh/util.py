@@ -1669,6 +1669,20 @@ def submesh(
     vertices = []
     normals = []
     visuals = []
+    attributes = []
+
+    # only arrays with a value for every face or vertex can be sliced
+    face_attributes, vertex_attributes = (
+        {
+            k: v
+            for k, v in source.items()
+            if isinstance(v, np.ndarray) and v.shape[:1] == (count,)
+        }
+        for source, count in (
+            (mesh.face_attributes, len(original_faces)),
+            (mesh.vertex_attributes, len(original_vertices)),
+        )
+    )
 
     # for reindexing faces
     mask = np.arange(len(original_vertices))
@@ -1699,6 +1713,12 @@ def submesh(
         vertices.append(original_vertices[unique])
 
         visuals.append(mesh.visual.face_subset(index, copy_material=copy_material))
+        attributes.append(
+            {
+                "face_attributes": {k: v[index] for k, v in face_attributes.items()},
+                "vertex_attributes": {k: v[unique] for k, v in vertex_attributes.items()},
+            }
+        )
 
     if len(vertices) == 0:
         return []
@@ -1721,6 +1741,14 @@ def submesh(
             faces=faces,
             face_normals=np.vstack(normals),
             visual=visual,
+            face_attributes={
+                k: np.concatenate([a["face_attributes"][k] for a in attributes])
+                for k in face_attributes
+            },
+            vertex_attributes={
+                k: np.concatenate([a["vertex_attributes"][k] for a in attributes])
+                for k in vertex_attributes
+            },
             metadata=deepcopy(mesh.metadata),
             process=False,
         )
@@ -1740,8 +1768,9 @@ def submesh(
             visual=c,
             metadata=deepcopy(mesh.metadata),
             process=False,
+            **a,
         )
-        for v, f, n, c in zip(vertices, faces, normals, visuals)
+        for v, f, n, c, a in zip(vertices, faces, normals, visuals, attributes)
     ]
 
     # assign the "source" information summarizing where a mesh was
