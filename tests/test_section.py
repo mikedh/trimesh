@@ -414,7 +414,9 @@ class SliceTest(g.unittest.TestCase):
                 plane_origin=box1.vertices[box1.faces[:, 1]],
                 cap=True,
             )
-            assert len(result.faces) > 0
+            # the overlap of two boxes is always a convex volume
+            assert result.is_volume
+            assert g.np.isclose(result.volume, result.convex_hull.volume)
 
     def test_cap(self):
         if not g.has_earcut:
