@@ -125,6 +125,9 @@ def load_obj(
             pc["vertex_colors"] = vc
         return pc
 
+    # are any vertices defined after the first face
+    interleaved = text.find("\nv", text.find("\nf ")) >= 0
+
     # Load Faces
     # now we have clean- ish faces grouped by material and object
     # so now we have to turn them into numpy arrays and kwargs
@@ -153,6 +156,14 @@ def load_obj(
             i.split("\n", 1)[0].strip()
             for i in re.split("^f", chunk, flags=re.MULTILINE)[1:]
         ]
+
+        # negative indices count back from the vertices defined before the face
+        # which we only know if every vertex is defined before the first face
+        if interleaved and any("-" in f for f in face_lines):
+            log.warning("dropping faces: negative indices with interleaved vertices")
+            face_lines = [f for f in face_lines if "-" not in f]
+            if len(face_lines) == 0:
+                continue
 
         # check every face for mixed tri-quad-ngon
         columns = len(face_lines[0].replace("/", " ").split())

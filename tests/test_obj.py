@@ -92,6 +92,12 @@ def test_obj_negative_indices():
     assert mesh.faces.shape == (12, 3)
     assert mesh.vertices.shape == (8, 3)
 
+    # the negative face is relative to the first three vertices, not the last
+    # so it should be dropped rather than returned as a copy of the second face
+    text = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf -3 -2 -1\nv 0 0 5\nv 1 0 5\nv 0 1 5\nf 4 5 6"
+    mesh = g.trimesh.load_mesh(g.io_wrap(text), file_type="obj", process=False)
+    assert mesh.triangles[:, :, 2].tolist() == [[5, 5, 5]]
+
 
 def test_obj_quad():
     mesh = g.get_mesh("quadknot.obj", merge_tex=True)
