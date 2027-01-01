@@ -45,6 +45,9 @@ _shapes = {
     "MAT4": (4, 4),
 }
 
+# cap zero-filled bufferless accessor memory from untrusted JSON
+_MAX_PLACEHOLDER_BYTES = 64 * 2**20
+
 # a default PBR metallic material
 _default_material = {
     "pbrMetallicRoughness": {
@@ -1519,6 +1522,7 @@ def _read_buffers(
         access = [None] * len(header["accessors"])
         # bufferless, non-sparse accessors must be filled by an extension or stay zero
         placeholders = set()
+        placeholder_bytes = 0
         for index, a in enumerate(header["accessors"]):
             # number of items
             count = a["count"]
@@ -1578,6 +1582,11 @@ def _read_buffers(
                     ).reshape(shape)
             else:
                 # zero placeholder a decoder may replace
+                placeholder_bytes += count * per_count * dtype.itemsize
+                if placeholder_bytes > _MAX_PLACEHOLDER_BYTES:
+                    raise ValueError(
+                        f"bufferless accessors exceed {_MAX_PLACEHOLDER_BYTES} bytes"
+                    )
                 if "sparse" not in a:
                     placeholders.add(index)
                 access[index] = np.zeros(count * per_count, dtype=dtype).reshape(shape)

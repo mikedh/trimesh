@@ -1485,6 +1485,27 @@ class GLTFTest(g.unittest.TestCase):
         mean_squared_error = ((a - b) ** 2).sum() / g.np.prod(a.shape)
         assert mean_squared_error < 10.0
 
+    def test_bufferless_accessor_count_limit(self):
+        # a tiny header should not allocate huge zero-filled accessors
+        def load(count):
+            tree = {
+                "asset": {"version": "2.0"},
+                "scene": 0,
+                "scenes": [{"nodes": [0]}],
+                "nodes": [{"mesh": 0}],
+                "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+                "accessors": [{"componentType": 5126, "type": "VEC3", "count": count}],
+                "bufferViews": [],
+                "buffers": [],
+            }
+            data = g.json.dumps(tree).encode("utf-8")
+            return g.trimesh.load(g.trimesh.util.wrap_as_stream(data), file_type="gltf")
+
+        with self.assertRaises(ValueError):
+            load(12_000_000)
+
+        assert len(next(iter(load(3).geometry.values())).vertices) == 3
+
 
 @g.pytest.mark.parametrize(
     "values",
