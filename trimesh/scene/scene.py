@@ -748,11 +748,6 @@ class Scene(Geometry3D):
         if angles is None:
             angles = np.zeros(3)
 
-        rotation = transformations.euler_matrix(*angles)
-        transform = cameras.look_at(
-            self.bounds, fov=fov, rotation=rotation, distance=distance, center=center
-        )
-
         if hasattr(self, "_camera") and self._camera is not None:
             self._camera.fov = fov
             if resolution is not None:
@@ -764,6 +759,15 @@ class Scene(Geometry3D):
         if fov_default:
             self._camera._square_fov()
 
+        # place the camera using the final FOV so everything is in view
+        rotation = transformations.euler_matrix(*angles)
+        transform = cameras.look_at(
+            self.bounds,
+            fov=self._camera.fov,
+            rotation=rotation,
+            distance=distance,
+            center=center,
+        )
         self.graph[self._camera.name] = transform
 
         return self._camera

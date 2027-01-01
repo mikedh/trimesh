@@ -61,6 +61,23 @@ def test_default_rays_match_viewer(resolution):
         np.testing.assert_allclose(window, pixels + 0.5, atol=1e-6)
 
 
+@pytest.mark.parametrize("fov", [None, (60, 45)])
+@pytest.mark.parametrize("resolution", [None, (480, 640), (1280, 660)])
+@pytest.mark.parametrize("extents", [(4, 1, 1), (1, 4, 1), (1, 1, 4)])
+def test_set_camera_fits_bounds(extents, resolution, fov):
+    scene = g.trimesh.Scene(g.trimesh.creation.box(extents=extents))
+    # the second call reuses the camera created by the first
+    for angles in [None, (0.3, 0.2, 0.1)]:
+        camera = scene.set_camera(angles=angles, resolution=resolution, fov=fov)
+        points = g.trimesh.transform_points(
+            scene.bounds, np.linalg.inv(scene.camera_transform)
+        )
+        # position in the image where 1.0 is exactly on the edge
+        view = points[:, :2] / -points[:, 2:] / np.tan(np.radians(camera.fov) / 2)
+        # the bounds have to touch the edge of the image without being cut off
+        assert np.isclose(np.abs(view).max(), 1.0)
+
+
 def test_explicit_intrinsics_kept():
     # intrinsics which were passed have to survive a resolution change
     camera = g.trimesh.Scene(g.trimesh.creation.box()).camera
