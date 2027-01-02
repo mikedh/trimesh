@@ -542,16 +542,6 @@ def points_to_barycentric(triangles, points, method="cramer"):
     """
 
     def method_cross():
-        if dim == 2:
-            x0, y0 = edge_vectors[:, 0, 0], edge_vectors[:, 0, 1]
-            x1, y1 = edge_vectors[:, 1, 0], edge_vectors[:, 1, 1]
-            denom = x0 * y1 - y0 * x1
-            barycentric = np.zeros((len(triangles), 3), dtype=np.float64)
-            barycentric[:, 2] = (x0 * w[:, 1] - y0 * w[:, 0]) / denom
-            barycentric[:, 1] = (w[:, 0] * y1 - w[:, 1] * x1) / denom
-            barycentric[:, 0] = 1 - barycentric[:, 1] - barycentric[:, 2]
-            return barycentric
-
         n = np.cross(edge_vectors[:, 0], edge_vectors[:, 1])
         denominator = diagonal_dot(n, n)
 
@@ -597,6 +587,10 @@ def points_to_barycentric(triangles, points, method="cramer"):
     w = points - triangles[:, 0].reshape((-1, dim))
 
     if method == "cross":
+        if dim == 2:
+            # cross products need 3D so use the XY plane
+            edge_vectors = np.pad(edge_vectors, ((0, 0), (0, 0), (0, 1)))
+            w = np.pad(w, ((0, 0), (0, 1)))
         return method_cross()
     return method_cramer()
 
