@@ -1,0 +1,37 @@
+{
+  "name": "trimesh-frontend",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "triage": "parcel build --target triage --no-source-maps",
+    "viewer": "parcel build --target viewer --no-source-maps",
+    "typecheck": "tsc --noEmit"
+  },
+  "targets": {
+    "triage": {
+      "source": "triage/index.html",
+      "distDir": "dist/triage"
+    },
+    "viewer": {
+      "source": "viewer/index.html",
+      "distDir": "dist/viewer"
+    }
+  },
+  "browserslist": [
+    "chrome >= 111",
+    "firefox >= 121",
+    "safari >= 16.4"
+  ],
+  "dependencies": {
+    "highlight.js": "^11.13.0",
+    "preact": "^11.3.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@parcel/transformer-sass": "^2.16.4",
+    "@types/three": "^0.188.0",
+    "parcel": "^2.16.4",
+    "typescript": "^7.1.2"
+  }
+}

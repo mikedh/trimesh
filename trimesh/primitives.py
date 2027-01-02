@@ -402,7 +402,7 @@ class Cylinder(Primitive):
         """
 
         tensor = inertia.cylinder_inertia(
-            mass=self.volume,
+            mass=self.volume * self._data.get("density", 1.0),
             radius=self.primitive.radius,
             height=self.primitive.height,
             transform=self.primitive.transform,
@@ -737,7 +737,8 @@ class Sphere(Primitive):
         tensor: (3, 3) float
           3D inertia tensor.
         """
-        return inertia.sphere_inertia(mass=self.volume, radius=self.primitive.radius)
+        mass = self.volume * self._data.get("density", 1.0)
+        return inertia.sphere_inertia(mass=mass, radius=self.primitive.radius)
 
     def _create_mesh(self):
         log.debug("creating mesh for Sphere primitive")
@@ -1055,7 +1056,9 @@ class Extrusion(Primitive):
         extents = np.append(box, abs(self.primitive.height))
         # calculate to_3D transform from 2D obb
         rotation_Z = np.linalg.inv(tf.planar_matrix_to_3D(to_origin))
-        rotation_Z[2, 3] = self.primitive.height / 2.0
+        # a mid-plane extrusion is already centered along Z
+        if not self.primitive.mid_plane:
+            rotation_Z[2, 3] = self.primitive.height / 2.0
         # combine the 2D OBB transformation with the 2D projection transform
         to_3D = np.dot(self.primitive.transform, rotation_Z)
         return Box(transform=to_3D, extents=extents, mutable=False)
@@ -1105,6 +1108,9 @@ class Extrusion(Primitive):
         # if current height is negative offset by negative amount
         height += np.sign(height) * 2.0 * distance_height
 
+        # keep the extrusion centered if it already was
+        kwargs.setdefault("mid_plane", self.primitive.mid_plane)
+
         # create a new extrusion with a buffered polygon
         # use type(self) vs Extrusion to handle subclasses
         buffered = type(self)(
@@ -1114,8 +1120,9 @@ class Extrusion(Primitive):
             **kwargs,
         )
 
-        # slide the stock along the axis
-        buffered.slide(-np.sign(height) * distance_height)
+        # slide the stock along the axis unless it grew from the center
+        if not buffered.primitive.mid_plane:
+            buffered.slide(-np.sign(height) * distance_height)
 
         return buffered
 

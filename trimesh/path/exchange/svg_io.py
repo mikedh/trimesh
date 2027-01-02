@@ -1,5 +1,6 @@
 import base64
 import json
+import math
 from collections import defaultdict, deque
 from copy import deepcopy
 
@@ -7,6 +8,7 @@ import numpy as np
 
 from ... import exceptions, grouping, resources, util
 from ...constants import log, tol
+from ...constants import res_path as res
 from ...transformations import planar_matrix, transform_points
 from ...typed import Iterable, Mapping, NDArray, Number
 from ...util import jsonify
@@ -112,9 +114,9 @@ def _attrib_metadata(attrib: Mapping) -> dict:
     try:
         # try to retrieve any trimesh attributes as metadata
         return {
-            k.lstrip(_ns): _decode(v)
+            k.removeprefix(_ns): _decode(v)
             for k, v in attrib.items()
-            if k[1:].startswith(_ns_url)
+            if k.startswith(_ns)
         }
     except BaseException:
         return {}
@@ -171,11 +173,12 @@ def transform_to_matrices(transform: str) -> NDArray[np.float64]:
     matrices : (n, 3, 3) float
       Multiple transformation matrices from input transform string
     """
+    # commas and whitespace are both allowed as separators
     # split the transform string in to components of:
     # (operation, args) i.e. (translate, '-1.0, 2.0')
     components = [
         [j.strip() for j in i.strip().split("(") if len(j) > 0]
-        for i in transform.lower().split(")")
+        for i in transform.lower().replace(",", " ").split(")")
         if len(i) > 0
     ]
     # store each matrix without dotting
@@ -187,8 +190,7 @@ def transform_to_matrices(transform: str) -> NDArray[np.float64]:
             raise ValueError("should always have two components!")
         key, args = line
         # convert string args to array of floats
-        # support either comma or space delimiter
-        values = np.array([float(i) for i in args.replace(",", " ").split()])
+        values = np.array([float(i) for i in args.split()])
         if key == "translate":
             # convert translation to a (3, 3) homogeneous matrix
             # where an omitted `ty` is zero
@@ -213,6 +215,14 @@ def transform_to_matrices(transform: str) -> NDArray[np.float64]:
             # supports (x_scale, y_scale) or (scale)
             mat = _IDENTITY.copy()
             mat[:2, :2] *= values
+            matrices.append(mat)
+        elif key == "skewx":
+            mat = _IDENTITY.copy()
+            mat[0, 1] = np.tan(np.radians(values[0]))
+            matrices.append(mat)
+        elif key == "skewy":
+            mat = _IDENTITY.copy()
+            mat[1, 0] = np.tan(np.radians(values[0]))
             matrices.append(mat)
         else:
             log.debug(f"unknown SVG transform: {key}")
@@ -248,6 +258,20 @@ def _svg_path_convert(paths: Iterable, shapes: Iterable, force=None):
         return (Line(points=np.arange(start, end)), multi.points)
 
     def load_arc(svg_arc):
+        if not math.isclose(svg_arc.radius.real, svg_arc.radius.imag, rel_tol=1e-5):
+            # an elliptical arc can only be held as lines: sample it
+            # by angle and keep the exact start and end points
+            # a flat arc is a straight line which doesn't have an angle
+            angle = np.radians(abs(getattr(svg_arc, "delta", 0.0)))
+            count = max(int(np.ceil(angle / res.seg_angle)), 4)
+            points = complex_to_float(
+                [
+                    svg_arc.start,
+                    *(svg_arc.point(t) for t in np.linspace(0.0, 1.0, count)[1:-1]),
+                    svg_arc.end,
+                ]
+            )
+            return Line(points=np.arange(count) + counts[name]), points
         # load an SVG arc into a trimesh arc
         points = complex_to_float([svg_arc.start, svg_arc.point(0.5), svg_arc.end])
         # create an arc from the now numpy points
@@ -358,8 +382,11 @@ def _svg_path_convert(paths: Iterable, shapes: Iterable, force=None):
                     dtype=np.float64,
                 )
                 # all arcs share the same center radius and rotation
+                # and are circular: an ellipse isn't a closed circle
                 closed = False
-                if np.ptp(verts[:, 4:], axis=0).mean() < 1e-3:
+                if np.ptp(verts[:, 4:], axis=0).mean() < 1e-3 and np.isclose(
+                    verts[0, 6], verts[0, 7]
+                ):
                     start, end = verts[:, :2], verts[:, 2:4]
                     # if every end point matches the start point of a new
                     # arc that means this is really a closed circle made

@@ -823,6 +823,8 @@ def pack(
         """
         if factor is None:
             return img.convert(mode)
+        if mode == "RGBA":
+            return color.multiply_srgb(img, factor)
         img = (
             (np.array(img.convert(mode), dtype=np.float64) * factor)
             .round()
@@ -865,7 +867,9 @@ def pack(
                 mode = img.mode
                 img = np.array(img)
                 if mat.alphaMode == "MASK":
-                    img[..., 3] = np.where(img[..., 3] > mat.alphaCutoff * 255, 255, 0)
+                    # the GLTF default is 0.5
+                    cutoff = 0.5 if mat.alphaCutoff is None else mat.alphaCutoff
+                    img[..., 3] = np.where(img[..., 3] > cutoff * 255, 255, 0)
                 elif mat.alphaMode == "OPAQUE" or mat.alphaMode is None:
                     if "A" in mode:
                         img[..., 3] = 255
@@ -963,7 +967,8 @@ def pack(
             if img is None:
                 resized.append(None)
             else:
-                img = img.resize(size)
+                # a thin image can round down to zero pixels
+                img = img.resize(tuple(np.maximum(size, 1)))
                 resized.append(img)
         return resized
 
@@ -1008,6 +1013,8 @@ def pack(
 
     assert set(np.concatenate(mat_idx).ravel()) == set(range(len(uvs)))
     assert len(uvs) == len(materials)
+    # meshes without a material get a default one
+    materials = [m or empty_material() for m in materials]
     use_pbr = any(isinstance(m, PBRMaterial) for m in materials)
 
     # in some cases, the fused scene results in huge trimsheets
@@ -1020,10 +1027,13 @@ def pack(
         if use_pbr:
             # if we have PBR materials, collect all possible textures and
             # determine the largest size per material
-            metallic_roughness = [
-                get_metallic_roughness_texture(materials[g[0]]) for g in mat_idx
+            # other materials have to be converted to have every PBR texture
+            pbr = [
+                m if isinstance(m, PBRMaterial) else m.to_pbr()
+                for m in (materials[g[0]] for g in mat_idx)
             ]
-            emissive = [get_emissive_texture(materials[g[0]]) for g in mat_idx]
+            metallic_roughness = [get_metallic_roughness_texture(m) for m in pbr]
+            emissive = [get_emissive_texture(m) for m in pbr]
             normals = [get_normal_texture(materials[g[0]]) for g in mat_idx]
             occlusion = [get_occlusion_texture(materials[g[0]]) for g in mat_idx]
 
@@ -1047,7 +1057,7 @@ def pack(
             normals = resize_images(normals, unpadded_sizes)
             occlusion = resize_images(occlusion, unpadded_sizes)
         else:
-            # for non-pbr materials, just use the original image size
+            # for non-pbr materials, there is only one image to reduce
             unpadded_sizes = []
             for img in images:
                 tex_size = np.array(img.size)
@@ -1055,6 +1065,7 @@ def pack(
                     scale = tex_size.max() / max_tex_size_individual
                     tex_size = np.round(tex_size / scale).astype(np.int64)
                 unpadded_sizes.append(tex_size)
+            images = resize_images(images, unpadded_sizes)
 
         # pack the multiple images into a single large image
         final, offsets = pack_images(images)

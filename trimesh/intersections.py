@@ -506,8 +506,9 @@ def slice_faces_plane(
         check, valid = tm.normals(vertices[faces[on_plane]])
         # only include faces back from normal
         dot_check = np.dot(check, plane_normal)
-        # exclude any degenerate faces from the result
-        inside[on_plane] = valid
+        # exclude any degenerate faces from the result unless nothing is
+        # cut off, as then they may be needed to keep the mesh watertight
+        inside[on_plane] = valid | inside.all()
         # exclude the degenerate face from our mask
         on_plane[on_plane] = valid
         # apply results for this subset
@@ -768,7 +769,7 @@ def slice_mesh_plane(
             f = inverse[faces]
             # remove degenerate faces by checking to make sure
             # that each face has three unique indices
-            f = f[(f[:, :1] != f[:, 1:]).all(axis=1)]
+            f = f[(f[:, :1] != f[:, 1:]).all(axis=1) & (f[:, 1] != f[:, 2])]
             # transform to the cap plane
             to_2D = geometry.plane_transform(origin=origin, normal=-normal)
             to_3D = np.linalg.inv(to_2D)

@@ -206,7 +206,7 @@ def load_scene(
     try:
         if isinstance(file_obj, dict):
             # we've been passed a dictionary so treat them as keyword arguments
-            loaded = _load_kwargs(file_obj)
+            loaded = _load_kwargs({**file_obj, **kwargs})
         elif arg.file_type in path_formats():
             # use path loader
             loaded = load_path(

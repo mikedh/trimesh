@@ -67,19 +67,27 @@ def export_urdf(mesh, directory, scale=1.0, color=None, **kwargs):
         export_mesh(piece, piece_filepath)
 
         # Set the mass properties of the piece
-        piece.center_mass = mesh.center_mass
+        if piece.volume == 0.0:
+            piece.center_mass = np.zeros(3)
         piece.density = effective_density * mesh.density
 
         link_name = f"link_{piece_name}"
         geom_name = f"{piece_filename}"
-        I = [["{:.2E}".format(y) for y in x] for x in piece.moment_inertia]  # NOQA
+        # the geometry is multiplied by `scale`, the mass is not
+        inertia = piece.moment_inertia * scale**2
+        I = [["{:.2E}".format(y) for y in x] for x in inertia]  # NOQA
 
         # Write the link out to the XML Tree
         link = et.SubElement(root, "link", name=link_name)
 
         # Inertial information
         inertial = et.SubElement(link, "inertial")
-        et.SubElement(inertial, "origin", xyz="0 0 0", rpy="0 0 0")
+        et.SubElement(
+            inertial,
+            "origin",
+            xyz=" ".join(map(str, piece.center_mass * scale)),
+            rpy="0 0 0",
+        )
         et.SubElement(inertial, "mass", value=f"{piece.mass:.2E}")
         et.SubElement(
             inertial,

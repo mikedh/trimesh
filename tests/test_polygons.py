@@ -283,6 +283,22 @@ def test_second_moment_winding():
     assert g.np.allclose(second_moments(polygon), truth)
 
 
+def test_second_moment_transform():
+    # the transform should move any polygon to its principal axis frame
+    from trimesh.path.polygons import second_moments, transform_polygon
+
+    shell = g.np.array([[0, 0], [4, 0], [4, 1], [1, 1], [1, 3], [0, 3]])
+    for scale in 10.0 ** g.np.arange(-4, 5):
+        polygon = g.Polygon((shell + [3, 5]) * scale)
+        _, principal, _, transform = second_moments(polygon, return_centered=True)
+        moved = transform_polygon(polygon, transform)
+        # moments about the origin are only the principal moments if the
+        # centroid is at the origin and the axes are aligned
+        Ixx, Iyy, Ixy = second_moments(moved)
+        check = [max(Ixx, Iyy), min(Ixx, Iyy), Ixy]
+        assert g.np.allclose(check, [*principal, 0.0], atol=1e-8 * principal[0])
+
+
 def test_native_centroid():
     # check our native implementation of the shoelace algorithm
     # against the results from shapely which we use for native
@@ -361,6 +377,16 @@ def test_polygons_full_none():
     assert len(full) == len(path.root) == 2
     assert full[0] is None
     assert g.np.isclose(full[1].area, square.area)
+
+
+def test_polygons_full_keyhole():
+    # a 10x10 square with a 4x4 hole drawn as a single loop, plus an ordinary 1x1 hole
+    d = "M0 5V0H10V10H0V5H3V7H7V3H3V5Z M1 8H2V9H1Z"
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg"><path d="{d}"/></svg>'
+    path = g.trimesh.load_path(g.trimesh.util.wrap_as_stream(svg), file_type="svg")
+    assert len(path.polygons_full) == 1
+    # used to drop the keyhole and return 99
+    assert g.np.isclose(path.area, 100 - 16 - 1)
 
 
 if __name__ == "__main__":

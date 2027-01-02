@@ -297,6 +297,30 @@ def test_remove_infinite_values_edge_shapes():
     assert mesh.faces.tolist() == [[0, 1, 2]]
 
 
+def test_submesh_attributes():
+    box = g.trimesh.creation.box()
+    m = box + box.copy().apply_translation([5, 0, 0])
+    m.update_faces(g.np.arange(len(m.faces)) != 3)
+    # attributes that can be recomputed from the vertices and faces of any submesh
+    m.vertex_attributes["v"] = m.vertices.view(g.np.ndarray).copy()
+    m.face_attributes["f"] = m.triangles.view(g.np.ndarray).copy()
+    # not one value per face, so it can't be sliced
+    m.face_attributes["short"] = g.np.arange(3)
+
+    index = [[9, 0, 5], m.triangles_center[:, 0] > 1]
+    for s in [
+        m.submesh(index, append=True),
+        *m.submesh(index, repair=False),
+        *m.split(only_watertight=False, repair=False),
+    ]:
+        assert g.np.array_equal(s.vertex_attributes["v"], s.vertices)
+        assert g.np.array_equal(s.face_attributes["f"], s.triangles)
+        assert s.face_attributes.keys() == {"f"}
+
+    # the face that `split` adds to fill the hole is padded
+    assert [len(p.face_attributes["f"]) for p in m.split()] == [12, 12]
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     test_mesh_2D()

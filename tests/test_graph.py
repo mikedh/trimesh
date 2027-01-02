@@ -308,6 +308,23 @@ def check_engines(edges, nodes):
         raise E
 
 
+def test_graph_to_svg_reopens_dot_file(monkeypatch):
+    # pygraphviz and the `dot` subprocess both open the dot file by name
+    nx = g.pytest.importorskip("networkx")
+
+    def write_dot(graph, path):
+        with open(path, "w") as f:
+            f.write("graph {}")
+
+    def check_output(args):
+        with open(args[1], "rb") as f:
+            return f.read()
+
+    monkeypatch.setattr(nx.drawing.nx_agraph, "write_dot", write_dot)
+    monkeypatch.setattr(g.subprocess, "check_output", check_output)
+    assert g.trimesh.graph.graph_to_svg(nx.Graph()) == b"graph {}"
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     g.unittest.main()

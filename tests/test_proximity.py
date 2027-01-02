@@ -207,6 +207,30 @@ class NearestTest(g.unittest.TestCase):
         points = g.random((2000, 3))
         g.trimesh.proximity.nearby_faces(mesh=mesh, points=points)
 
+    def test_candidates_outside_bounds(self):
+        mesh = g.trimesh.creation.box().subdivide().subdivide()
+        # Each side has a vertex at its center. Moving away along the
+        # normal shouldn't pull in triangles farther along the other axes.
+        axes = g.np.vstack((g.np.eye(3), -g.np.eye(3)))
+        centers = axes * 0.5
+        points = axes * 2.0
+        nearby = g.trimesh.proximity.nearby_faces
+        for on, off in zip(nearby(mesh, centers), nearby(mesh, points)):
+            g.np.testing.assert_array_equal(g.np.sort(off), g.np.sort(on))
+        g.np.testing.assert_allclose(mesh.nearest.on_surface(points)[0], centers)
+
+    def test_candidates_near_tie(self):
+        # The second face is slightly farther but its normal faces the query.
+        x = g.np.sqrt(g.tol.merge) / 2
+        mesh = g.trimesh.Trimesh(
+            vertices=[[0, 0, 0], [-1, 0, 0], [0, 0, -1], [x, 0, 0], [1, 0, 0], [x, 1, 0]],
+            faces=[[0, 1, 2], [3, 4, 5]],
+            process=False,
+        )
+        closest, _, face = mesh.nearest.on_surface([[0, 0, 1]])
+        assert face[0] == 1
+        g.np.testing.assert_allclose(closest[0], [x, 0, 0])
+
     def test_candidates_rtree_versions(self):
         mesh = g.trimesh.Trimesh(
             vertices=[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
@@ -225,6 +249,12 @@ class NearestTest(g.unittest.TestCase):
             mesh=mesh, points=g.np.zeros((0, 3))
         )
         assert len(candidates) == 0
+
+        # and so should every query built on top of it
+        query = mesh.nearest
+        points = g.np.zeros((0, 3))
+        assert [i.shape for i in query.on_surface(points)] == [(0, 3), (0,), (0,)]
+        assert query.signed_distance(points).shape == (0,)
 
     def test_returns_correct_point_in_ambiguous_cases(self):
         mesh = g.trimesh.Trimesh(

@@ -47,6 +47,17 @@ class BinvoxTest(g.unittest.TestCase):
         np.testing.assert_equal(base.transform, loaded.transform)
         np.testing.assert_equal(base.shape, loaded.shape)
 
+    def test_reflected_grid(self):
+        np = g.np
+        dense = np.zeros((4, 4, 4), dtype=bool)
+        dense[0, 2, 1] = dense[2, 0, 3] = True
+        transform = np.diag([-2.0, 2.0, -2.0, 1.0])
+        transform[:3, 3] = [5, 7, 11]
+        grid = v.VoxelGrid(dense, transform=transform)
+        loaded = binvox.load_binvox(BytesIO(binvox.export_binvox(grid)))
+        assert set(map(tuple, loaded.points)) == {(5, 11, 9), (1, 7, 5)}
+        np.testing.assert_array_equal(grid.translation, [5, 7, 11])
+
     def test_shape_like(self):
         # a non-cubic grid catches any axis mixed up by `axis_order`
         np = g.np

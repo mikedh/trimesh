@@ -9,7 +9,6 @@ from hashlib import sha256
 
 import numpy as np
 
-from .. import bounds as bounds_module
 from .. import caching, util
 from .. import transformations as tr
 from ..constants import log
@@ -147,15 +146,10 @@ class VoxelGrid(Geometry):
 
     @caching.cache_decorator
     def bounds(self):
-        indices = self.sparse_indices
-        # get all 8 corners of the AABB
-        corners = bounds_module.corners(
-            [indices.min(axis=0) - 0.5, indices.max(axis=0) + 0.5]
-        )
-        # transform these corners to a new frame
-        corners = self._transform.transform_points(corners)
-        # get the AABB of corners in-frame
-        bounds = np.array([corners.min(axis=0), corners.max(axis=0)])
+        # half the size of a rotated voxel along each axis
+        half = np.abs(self.transform[:3, :3]).sum(axis=1) / 2.0
+        points = self.points
+        bounds = np.array([points.min(axis=0) - half, points.max(axis=0) + half])
         bounds.flags.writeable = False
         return bounds
 

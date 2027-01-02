@@ -33,10 +33,6 @@ def nearby_faces(mesh, points: ArrayLike):
     The closest point on the mesh to the queried point is guaranteed to be
     on one of the faces listed.
 
-    Does this by finding the nearest vertex on the mesh to each point, and
-    then returns all the faces that intersect the axis aligned bounding box
-    centered at the queried point and extending to the nearest vertex.
-
     Parameters
     ----------
     mesh : trimesh.Trimesh
@@ -69,8 +65,14 @@ def nearby_faces(mesh, points: ArrayLike):
     candidates, total = [], 0
     for start in range(0, len(points), chunk):
         query = points[start : start + chunk]
-        # the nearest vertex bounds the distance to the surface
-        distance = kdtree.query(query)[0].reshape((-1, 1)) + tol.merge
+        distance = kdtree.query(query)[0].reshape((-1, 1))
+        # the surface is inside the bounds, so distance spent reaching
+        # them on one axis can't also be spent on the other two
+        gap = (query - query.clip(kdtree.mins, kdtree.maxes)) ** 2
+        # pad for rounding, and so faces which nearly tie are included
+        padded = distance**2 * (1.0 + tol.zero) + tol.merge
+        radius = np.sqrt(padded - gap.sum(axis=1, keepdims=True) + gap)
+        distance = np.fmin(distance + tol.merge, radius)
         try:
             # use the batch API added in 1.4.0 and fixed to actually work in 1.4.1
             ids, counts = rtree.intersection_v(query - distance, query + distance)
@@ -163,6 +165,8 @@ def closest_point(mesh, points):
     points = np.asanyarray(points, dtype=np.float64)
     if not util.is_shape(points, (-1, 3)):
         raise ValueError("points must be (n,3)!")
+    if len(points) == 0:
+        return np.zeros((0, 3)), np.zeros(0), np.zeros(0, dtype=np.int64)
 
     # do a tree- based query for faces near each point
     candidates = nearby_faces(mesh, points)

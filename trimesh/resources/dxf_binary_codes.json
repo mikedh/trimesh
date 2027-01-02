@@ -1,0 +1,46 @@
+{
+ "description": "The `struct` format of each binary DXF group code value: one row of [first, last, format] per non-string row of the value types page, in page order. A missing code is a null-terminated string, `chunk` is bytes prefixed by a one byte length, and `long` (450-459) is a 4 byte integer.",
+ "ranges": [
+  [10, 17, "<d"],
+  [20, 27, "<d"],
+  [30, 37, "<d"],
+  [38, 59, "<d"],
+  [60, 79, "<h"],
+  [90, 99, "<i"],
+  [110, 119, "<d"],
+  [120, 129, "<d"],
+  [130, 139, "<d"],
+  [140, 149, "<d"],
+  [160, 169, "<q"],
+  [170, 179, "<h"],
+  [210, 239, "<d"],
+  [270, 279, "<h"],
+  [280, 289, "<h"],
+  [290, 299, "<?"],
+  [310, 319, "chunk"],
+  [370, 379, "<h"],
+  [380, 389, "<h"],
+  [400, 409, "<h"],
+  [420, 429, "<i"],
+  [440, 449, "<i"],
+  [450, 459, "<i"],
+  [460, 469, "<d"],
+  [1004, 1004, "chunk"],
+  [1010, 1013, "<d"],
+  [1020, 1023, "<d"],
+  [1030, 1033, "<d"],
+  [1040, 1042, "<d"],
+  [1070, 1070, "<h"],
+  [1071, 1071, "<i"]
+ ],
+ "sources": [
+  {
+   "title": "Group Code Value Types Reference (DXF)",
+   "url": "https://help.autodesk.com/cloudhelp/2025/ENU/AutoCAD-DXF/files/GUID-2553CF98-44F6-4828-82DD-FE3BC7448113.htm"
+  },
+  {
+   "title": "About Binary DXF Files (DXF)",
+   "url": "https://help.autodesk.com/cloudhelp/2025/ENU/AutoCAD-DXF/files/GUID-FC1C3C69-DBC2-49E4-893A-000D6538C0FE.htm"
+  }
+ ]
+}

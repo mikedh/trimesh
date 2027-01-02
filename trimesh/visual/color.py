@@ -416,19 +416,15 @@ class ColorVisuals(Visuals):
         ----------
         visual: ColorVisuals object containing a subset of faces.
         """
-        kwargs = {}
-        if self.defined:
-            if self.face_colors is not None:
-                kwargs.update(face_colors=self.face_colors[face_index])
+        # only pass the colors which are stored rather than
+        # derived as setting one kind clears the other
+        if self.kind == "face":
+            return ColorVisuals(face_colors=self.face_colors[face_index])
+        elif self.kind == "vertex":
+            indices = np.unique(self.mesh.faces[face_index].flatten())
+            return ColorVisuals(vertex_colors=self.vertex_colors[indices])
 
-            if self.vertex_colors is not None:
-                indices = np.unique(self.mesh.faces[face_index].flatten())
-                vertex_colors = self.vertex_colors[indices]
-                kwargs.update(vertex_colors=vertex_colors)
-
-        result = ColorVisuals(**kwargs)
-
-        return result
+        return ColorVisuals()
 
     @property
     def main_color(self) -> NDArray[np.uint8]:
@@ -572,7 +568,7 @@ class VertexColor(Visuals):
         concate : VertexColor
           Object with both colors
         """
-        return VertexColor(colors=np.vstack(self.vertex_colors, other.vertex_colors))
+        return VertexColor(colors=np.vstack((self.vertex_colors, other.vertex_colors)))
 
     def __hash__(self):
         return self._colors.__hash__()
@@ -729,8 +725,10 @@ def hsv_to_rgba(hsv: ArrayLike, dtype: DTypeLike = np.uint8) -> NDArray:
 
     # stack values we need so we can access them with the lookup table
     stacked = np.column_stack((C, X, np.zeros_like(X)))
+    # hue is circular so a value of exactly 1.0 wraps back to the first sector
+    sector = Hi.astype(np.int64) % 6
     # get the indexes per-row and then increment them so we can use them on the stack
-    indexes = _HSV_LOOKUP[Hi.astype(np.int64)] + (np.arange(len(H)) * 3).reshape((-1, 1))
+    indexes = _HSV_LOOKUP[sector] + (np.arange(len(H)) * 3).reshape((-1, 1))
 
     # get the intermediate value, described by wikipedia as
     # the point along the bottom three faces of the RGB cube
@@ -1065,7 +1063,31 @@ def interpolate(
     return rgba
 
 
-def uv_to_color(uv, image) -> NDArray[np.uint8]:
+def multiply_srgb(image, factor: ArrayLike):
+    """
+    Multiply an sRGB image by a linear color, as glTF does for `baseColorFactor`.
+
+    Parameters
+    ----------
+    image : PIL.Image
+      Image with RGB in sRGB space.
+    factor : (4,) float or uint8
+      RGBA color in linear space.
+
+    Returns
+    ----------
+    multiplied : PIL.Image
+      RGBA image with RGB in sRGB space.
+    """
+    factor = to_float(to_rgba(factor))
+    # calculate the result for every possible value and look them up
+    values = np.linspace(0.0, 1.0, 256).reshape((-1, 1))
+    rgb = linear_to_srgb(srgb_to_linear(values) * factor[:3])
+    table = np.hstack((rgb, values * factor[3])) * 255
+    return image.convert("RGBA").point(table.T.ravel().round().astype(int).tolist())
+
+
+def uv_to_color(uv, image) -> NDArray[np.uint8] | None:
     """
     Get the color in a texture image.
 
@@ -1078,8 +1100,8 @@ def uv_to_color(uv, image) -> NDArray[np.uint8]:
 
     Returns
     ----------
-    colors : (n, 4) uint4
-      RGBA color at each of the UV coordinates
+    colors : (n, 4) uint8 or None
+      RGBA color at each UV coordinate, or None if uv or image is missing
     """
     if image is None or uv is None:
         return None

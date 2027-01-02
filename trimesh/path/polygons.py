@@ -976,9 +976,10 @@ def second_moments(polygon: Polygon, return_centered=False):
     principal_moments = [Imax, Imin]
 
     # do the principal axis transform
-    if np.isclose(Ixy, 0.0, atol=1e-12):
+    # tolerances are relative as moments scale with length to the fourth
+    if np.isclose(Ixy, 0.0, atol=1e-12 * (Ixx + Iyy)):
         alpha = 0
-    elif np.isclose(Ixx, Iyy):
+    elif np.isclose(Ixx, Iyy, atol=0.0):
         # prevent division by 0
         alpha = 0.25 * np.pi
     else:
@@ -992,5 +993,7 @@ def second_moments(polygon: Polygon, return_centered=False):
     transform[1, 1] = cos_alpha
     transform[0, 1] = -sin_alpha
     transform[1, 0] = sin_alpha
+    # the polygon was centered before the rotation
+    transform[:2, 2] = np.dot(transform[:2, :2], transform[:2, 2])
 
     return moments, principal_moments, alpha, transform

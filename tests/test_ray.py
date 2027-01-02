@@ -24,6 +24,15 @@ def test_rays():
         assert broken == 0
 
 
+def test_ray_direction_scale():
+    ray = g.trimesh.creation.box().ray
+    origins = g.np.tile([0.1, 0.2, -0.501], (3, 1))
+    directions = g.np.array([[0, 0, 1e-6], [0, 0, 1], [0, 0, 1000]])
+    locations, rays, _ = ray.intersects_location(origins, directions, multiple_hits=False)
+    g.np.testing.assert_array_equal(g.np.sort(rays), [0, 1, 2])
+    g.np.testing.assert_allclose(locations, g.np.tile([0.1, 0.2, -0.5], (3, 1)))
+
+
 def test_rps():
     from trimesh import ray as ray_mod
 

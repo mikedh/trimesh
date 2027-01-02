@@ -198,6 +198,21 @@ def rectangles_single(
 
     extents = np.asanyarray(extents, dtype=np.float64)
     dimension = extents.shape[1]
+
+    # the largest coordinate which is possible
+    largest = extents.sum()
+    if size is not None:
+        # ignores any rectangle which is NaN
+        largest = np.fmin(largest, np.max(size))
+
+    # pack whole numbers, as adding and subtracting them has no rounding error
+    # as long as the unit is the float spacing at the largest coordinate
+    unit = np.spacing(largest)
+    extents = np.round(extents / unit)
+    if size is not None:
+        # every rectangle could have been rounded up so leave room for that
+        size = np.round(np.asanyarray(size) / unit) + len(extents)
+
     # the return arrays
     offset = np.zeros((len(extents), 2, dimension))
     consume = np.zeros(len(extents), dtype=bool)
@@ -304,6 +319,9 @@ def rectangles_single(
             # we successfully inserted
             offset[index] = inserted
             consume[index] = True
+
+    # convert back from whole numbers
+    offset *= unit
 
     if tol.strict:
         # in tests make sure we've never returned overlapping bounds
@@ -753,6 +771,9 @@ def roll_transform(bounds: ArrayLike, extents: ArrayLike) -> NDArray[float64]:
         ),
     ]
 
+    # rounding error grows with the size of the coordinates
+    scale = max(1.0, np.abs(bounds).max())
+
     # rectangular rotation involves rolling
     for roll in range(extents.shape[1]):
         # find all the passed bounding boxes represented by
@@ -760,7 +781,7 @@ def roll_transform(bounds: ArrayLike, extents: ArrayLike) -> NDArray[float64]:
         rolled = np.roll(extents, roll, axis=1)
         # check to see if the rolled original extents
         # match the requested bounding box
-        ok = np.ptp((passed - rolled), axis=1) < _TOL_ZERO
+        ok = np.ptp((passed - rolled), axis=1) < _TOL_ZERO * scale
         if not ok.any():
             continue
 
@@ -777,7 +798,7 @@ def roll_transform(bounds: ArrayLike, extents: ArrayLike) -> NDArray[float64]:
             from ..creation import box
 
             assert all(
-                allclose(box(extents=e).apply_transform(m).bounds, b)
+                allclose(box(extents=e).apply_transform(m).bounds, b, 1e-8 * scale)
                 for b, e, m in zip(bounds, extents, result)
             )
         elif dimension == 2:
@@ -785,7 +806,11 @@ def roll_transform(bounds: ArrayLike, extents: ArrayLike) -> NDArray[float64]:
             from .creation import rectangle
 
             assert all(
-                allclose(rectangle(bounds=[-e / 2, e / 2]).apply_transform(m).bounds, b)
+                allclose(
+                    rectangle(bounds=[-e / 2, e / 2]).apply_transform(m).bounds,
+                    b,
+                    1e-8 * scale,
+                )
                 for b, e, m in zip(bounds, extents, result)
             )
         else:

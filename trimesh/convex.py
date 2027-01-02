@@ -208,7 +208,8 @@ def convex_hull(
     except QhullError:
         util.log.debug("Failed to compute convex hull: retrying with `QJ`", exc_info=True)
         # try with "joggle" enabled
-        hull = ConvexHull(points, qhull_options="QJ")
+        qhull_options = "QJ"
+        hull = ConvexHull(points, qhull_options=qhull_options)
 
     # hull object doesn't remove unreferenced vertices
     # create a mask to re- index faces for only referenced vertices
@@ -277,17 +278,15 @@ def convex_hull(
         validate=False,
     )
 
+    # scaling with `QbB` can fold a nearly flat face, so try without it
+    if qhull_options == QHULL_DEFAULT and not convex.is_winding_consistent:
+        return convex_hull(points, qhull_options="Pp Qt")
+
     # we did the gross case above, but sometimes precision issues
     # leave some faces backwards anyway
     # this call will exit early if the winding is consistent
     # and if not will fix it by traversing the adjacency graph
     convex.fix_normals(multibody=False)
-
-    # sometimes the QbB option will cause precision issues
-    # so try the hull again without it and
-    # check for qhull_options is None to avoid infinite recursion
-    if qhull_options is None and not convex.is_winding_consistent:
-        return convex_hull(convex, qhull_options=None)
 
     return convex
 

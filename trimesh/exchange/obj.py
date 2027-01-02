@@ -1,5 +1,5 @@
 import itertools
-import re
+import re  # noqa: TID251
 from collections import defaultdict, deque
 
 import numpy as np
@@ -19,7 +19,7 @@ from .. import util
 from ..constants import log, tol
 from ..resolvers import ResolverLike
 from ..typed import Loadable
-from ..visual.color import to_float
+from ..visual.color import DEFAULT_COLOR, to_float
 from ..visual.material import SimpleMaterial
 from ..visual.texture import TextureVisuals, unmerge_faces
 
@@ -150,8 +150,7 @@ def load_obj(
         # after it finds the first newline
         # passed as arg as it's not a kwarg in python2
         face_lines = [
-            i.split("\n", 1)[0].strip()
-            for i in re.split("^f", chunk, flags=re.MULTILINE)[1:]
+            i.split("\n", 1)[0].strip() for i in ("\n" + chunk).split("\nf")[1:]
         ]
 
         # check every face for mixed tri-quad-ngon
@@ -165,6 +164,10 @@ def load_obj(
             array = np.fromstring(
                 " ".join(face_lines).replace("/", " "), sep=" ", dtype=np.int64
             )
+            if (array == 0).any():
+                if tol.strict:
+                    raise ValueError("OBJ has an index of zero")
+                log.warning("OBJ has an index of zero, faces may be wrong")
             # also wavefront is 1-indexed (vs 0-indexed) so offset
             # only applies to positive indices
             array[array > 0] -= 1
@@ -547,6 +550,10 @@ def _parse_faces_fallback(lines):
     # shape into triangles and switch to 0-indexed
     # 0-indexing only applies to positive indices
     faces = np.array(v, dtype=np.int64).reshape((-1, 3))
+    if 0 in v or 0 in vt or 0 in vn:
+        if tol.strict:
+            raise ValueError("OBJ has an index of zero")
+        log.warning("OBJ has an index of zero, faces may be wrong")
     faces[faces > 0] -= 1
     faces_tex, normals = None, None
     if len(vt) == len(v):
@@ -630,12 +637,15 @@ def _parse_vertices(text):
             # we don't have a nice (n, d) array so fall back to a slow loop
             # this is where mixed "some of the values but not all have vertex colors"
             # problem is handled.
-            lines = []
-            [[lines.append(v.strip().split()) for v in str.splitlines(i)] for i in value]
-            # we need to make a 2D array so clip it to the shortest array
-            count = min(len(L) for L in lines)
-            # make a numpy array out of the cleaned up line data
-            result[k] = np.array([L[:count] for L in lines], dtype=np.float64)
+            lines = [line.split() for row in value for line in row.splitlines()]
+            widths = set(map(len, lines))
+            if k == "v" and {3} < widths <= {3, 6, 7}:
+                # vertices without a color get the default one
+                color = to_float(DEFAULT_COLOR[:3]).astype(str).tolist()
+                lines = [(line + color)[:6] for line in lines]
+            # we need to make a 2D array so clip it to the shortest row
+            count = min(map(len, lines))
+            result[k] = np.array([line[:count] for line in lines], dtype=np.float64)
 
     # vertices
     v = result["v"]

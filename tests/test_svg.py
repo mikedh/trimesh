@@ -50,6 +50,7 @@ def test_layer():
     # create two disjoint circles and apply layers
     a = g.trimesh.load_path(Point([0, 0]).buffer(1))
     a.apply_layer("ACIRCLE")
+    a.entities[0].metadata.update(id="A", mesh="part")
 
     b = g.trimesh.load_path(Point([2, 0]).buffer(1))
     b.apply_layer("BCIRCLE")
@@ -75,6 +76,7 @@ def test_layer():
     assert len(cX.entities) == len(c.entities)
     # should have skipped the layers
     assert len(aX.entities) == 1
+    assert aX.entities[0].metadata == a.entities[0].metadata
 
     # make
     aR = g.trimesh.load(
@@ -111,6 +113,26 @@ def test_trans():
     assert g.np.allclose(a[0], [[1, 0, 1.1], [0, 1, 1.2], [0, 0, 1]])
     # check the matrix string
     assert g.np.allclose(a[1], [[0, 2, 4], [1, 3, 5], [0, 0, 1]])
+
+    # SVG specifies skewX as [1 0 tan(a) 1 0 0] and skewY as [1 tan(a) 0 1 0 0]
+    skew = g.np.tan(g.np.radians(30))
+    assert g.np.allclose(
+        tf("skewX(30) skewY(-30)"),
+        [[[1, skew, 0], [0, 1, 0], [0, 0, 1]], [[1, 0, 0], [-skew, 1, 0], [0, 0, 1]]],
+    )
+
+
+def test_transform_comma_separators():
+    from trimesh.path.exchange.svg_io import transform_to_matrices as tf
+
+    # transforms may be separated by commas as well as whitespace
+    transforms = ["translate(10 20)", "scale(2)", "rotate(90)", "matrix(1 0 0 1 3 4)"]
+    expected = tf(" ".join(transforms))
+    assert len(expected) == len(transforms)
+    for separator in (",", ", ", " , ", "\n", ",\n  ", "\t,\t", "\r\n,\r\n"):
+        g.np.testing.assert_allclose(tf(separator.join(transforms)), expected)
+        # a trailing separator isn't another transform
+        g.np.testing.assert_allclose(tf(separator.join([*transforms, ""])), expected)
 
 
 @g.pytest.mark.parametrize(
@@ -167,6 +189,31 @@ def test_load_rotation(on_group, transform, expected):
     matches = g.np.linalg.norm(loaded.vertices[:, None] - expected, axis=2) < 1e-12
     assert (matches.sum(axis=0) == 1).all()
     assert (matches.sum(axis=1) == 1).all()
+
+
+def test_elliptical_arc():
+    for d, radii, area in (
+        ("M 2 0 A 2 1 0 0 0 -2 0 Z", (2, 1), g.np.pi),
+        ("M 2 0 A 2 1 0 0 1 -2 0 Z", (2, 1), g.np.pi),
+        ("M 0 2 A 2 1 90 0 1 0 -2 Z", (1, 2), g.np.pi),
+        ("M -2 0 A 2 1 0 0 1 2 0 A 2 1 0 0 1 -2 0 Z", (2, 1), 2 * g.np.pi),
+    ):
+        svg = f'<svg xmlns="http://www.w3.org/2000/svg"><path d="{d}"/></svg>'
+        path = g.trimesh.load_path(g.io_wrap(svg), file_type="svg")
+        # arcs of an ellipse centered at the origin: every point of
+        # the discrete curve has to be on that ellipse, not on a circle
+        (discrete,) = path.discrete
+        assert g.np.allclose(g.np.hypot(*(discrete / radii).T), 1.0)
+        assert g.np.isclose(path.area, area, rtol=1e-2)
+
+
+def test_flat_arc():
+    # a zero radius is a straight line and an arc to the same point is nothing
+    for d in ("M 0 0 A 5 0 0 0 1 10 0", "M 0 0 L 10 0 M 5 0 A 2 1 0 0 1 5 0"):
+        svg = f'<svg xmlns="http://www.w3.org/2000/svg"><path d="{d}"/></svg>'
+        path = g.trimesh.load_path(g.io_wrap(svg), file_type="svg")
+        assert g.np.allclose(path.extents, [10, 0])
+        assert g.np.isclose(path.length, 10.0)
 
 
 def test_nested_rotation():

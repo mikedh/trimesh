@@ -112,15 +112,19 @@ class DXFTest(g.unittest.TestCase):
         for f in g.os.listdir(dir_versions):
             # full path including directory
             ff = g.os.path.join(dir_versions, f)
-            try:
-                paths[f] = g.trimesh.load(ff)
-            except NotImplementedError as E:
-                # something like 'r14a' for ascii
-                # and 'r14b' for binary
-                version = f.split(".")[-2]
-                # we should only get ValueErrors on binary DXF
-                assert version[-1] == "b"
-                g.log.debug(E, f)
+            paths[f] = g.trimesh.load(ff)
+
+        # a binary DXF has exactly the geometry of its ASCII twin
+        binary = [k for k in paths if k.endswith("b.dxf")]
+        assert len(binary) == 16
+        for name in binary:
+            ours = paths[name]
+            twin = paths[name[: -len("b.dxf")] + "a.dxf"]
+            assert ours.metadata == twin.metadata
+            assert len(ours.entities) == len(twin.entities)
+            for a, b in zip(ours.entities, twin.entities):
+                assert type(a) is type(b)
+                assert g.np.allclose(a.discrete(ours.vertices), b.discrete(twin.vertices))
 
         # group drawings which have the same geometry
         # but exported in different revisions of the DXF format
@@ -163,6 +167,8 @@ class DXFTest(g.unittest.TestCase):
         assert len(spans) == 6
         # all arcs should be 180 degree slot end caps
         assert g.np.allclose(spans, g.np.pi)
+        # 36 circles and 3 slots of two arcs and two lines are on one layer
+        assert p.layers.count("HOLES") == 48
 
     def test_text(self):
         # load file with a single text entity
@@ -203,6 +209,11 @@ class DXFTest(g.unittest.TestCase):
         """
         # get a base 2D model
         m = g.get_mesh("2D/wrench.dxf")
+        # layer names keep their case and spaces through an export
+        r = g.trimesh.load_path(
+            g.trimesh.util.wrap_as_stream(m.export(file_type="dxf")), file_type="dxf"
+        )
+        assert set(m.layers) == set(r.layers) == {"Sketch Geometry (ANSI)"}
         # make one of the entity layers a unicode string
         # store it as B64 so python2 doesn't get mad
         layer = g.base64.b64decode("VFJBw4dBRE9IT1JJWk9OVEFMX1RSQcOHQURPNA==").decode(
@@ -295,11 +306,14 @@ class DXFTest(g.unittest.TestCase):
         # the bulge has to be mirrored along with the points it connects
         for polyline in [bulge, poly]:
             assert g.np.allclose(v[polyline.points], [[10, 0], [5, 5], [0, 0]])
+            assert polyline.layer == "0"
 
     def test_extrusion_file(self):
         # from GDAL's autotest: the same shapes in each quadrant,
         # two of them drawn with an extrusion of (0, 0, -1)
-        p = g.get_mesh("2D/ocs2wcs1.dxf")
+        p = g.trimesh.load_path(g.os.path.join(g.dir_2D, "ocs2wcs1.dxf"))
+        # loading from a file name must close the file it opened
+        assert p.source.file_obj.closed
         mid = [p.vertices[e.points].mean(axis=0) for e in p.entities]
         quads = g.np.sign(mid).reshape((4, -1, 2))
         assert (quads == quads[:, :1]).all()

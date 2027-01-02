@@ -64,6 +64,24 @@ class VoxelGridTest(g.unittest.TestCase):
                         surface.volume,
                     )
 
+    def test_subdivide_exact(self):
+        # skipping resolved faces has to hit exactly the same voxels
+        # as the vertices of the completely subdivided mesh
+        for name, pitch in (("featuretype.STL", 0.1), ("ADIS16480.STL", 0.002)):
+            m = g.get_mesh(name)
+            full, _ = g.trimesh.remesh.subdivide_to_size(
+                m.vertices, m.faces, max_edge=pitch / 2.0
+            )
+            expected = g.np.unique(g.np.round(full / pitch), axis=0)
+            points = m.voxelized(pitch).points
+            assert g.np.array_equal(
+                g.np.unique(g.np.round(points / pitch), axis=0), expected
+            )
+
+        # a face inside one voxel is resolved without subdividing at all
+        m = g.trimesh.Trimesh([[-0.4, 0, 0], [0.4, 0, 0], [0, 0.4, 0]], [[0, 1, 2]])
+        assert m.voxelized(1.0, max_iter=0).filled_count == 1
+
     def test_marching(self):
         """
         Test marching cubes on a matrix
@@ -134,6 +152,11 @@ class VoxelGridTest(g.unittest.TestCase):
         )
 
         assert len(voxel.shape) == 3
+
+        # it should be exactly the same region of the whole filled mesh
+        expected = mesh.voxelized(0.1).fill().points
+        expected = expected[(expected > -0.05).all(axis=1)]
+        assert g.np.allclose(voxel.points, expected)
 
         # try it when it definitely doesn't hit anything
         empty = creation.local_voxelize(
@@ -238,6 +261,15 @@ class VoxelGridTest(g.unittest.TestCase):
             points = g.np.stack([points, points[-1::-1]], axis=1)
             assert g.np.all(a.is_filled(points))
             assert not g.np.any(b.is_filled(points))
+
+    def test_rotated_sparse_bounds(self):
+        matrix = g.np.zeros((3, 3, 1), dtype=bool)
+        matrix[0, 0, 0] = matrix[2, 2, 0] = True
+        transform = g.tf.rotation_matrix(g.np.pi / 4, [0, 0, 1])
+        vox = g.trimesh.voxel.VoxelGrid(matrix, transform=transform)
+
+        # Both occupied cells have the same x coordinate after rotation.
+        assert g.np.allclose(vox.bounds, vox.as_boxes().bounds)
 
     def test_vox_sphere(self):
         # should be filled from 0-9
@@ -398,6 +430,12 @@ class VoxelGridTest(g.unittest.TestCase):
         grid.apply_transform(g.np.diag([-2.0, 3.0, 4.0, 1.0]))
         self.assertAlmostEqual(grid.element_volume, 24.0)
         self.assertAlmostEqual(grid.volume, 144.0)
+
+    def test_transform_copy(self):
+        original = g.trimesh.voxel.transforms.Transform(g.np.eye(4))
+        moved = original.copy().apply_translation([1, 2, 3])
+        assert g.np.array_equal(moved.translation, [1, 2, 3])
+        assert g.np.array_equal(original.matrix, g.np.eye(4))
 
     def test_transform_cache(self):
         encoding = [

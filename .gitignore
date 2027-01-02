@@ -117,3 +117,7 @@ venv.bak/
 
 # pycharm project settings
 .idea
+
+# scripts/frontend
+node_modules/
+.parcel-cache/

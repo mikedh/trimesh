@@ -69,6 +69,11 @@ tests: ## Run unit tests inside docker images.
 type-check: ## Print a per-file `ty` type-check report
 	uv run --with ty python helpers/run_typecheck.py
 
+# interactive rather than `claude -p` as the agent stays to answer notes
+.PHONY: triage
+triage: ## Start or resume an agent ranking open PRs to merge into this branch
+	claude "Follow the instructions for agents in scripts/triage.py"
+
 # seconds to run `tests/fuzz.py` for
 FUZZ_TIME ?= 60
 FUZZ_DIR := build/fuzz

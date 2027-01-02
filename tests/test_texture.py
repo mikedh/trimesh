@@ -190,6 +190,67 @@ class TextureTest(g.unittest.TestCase):
         # roundtripped colors should be a superset of original colors
         assert {tuple(c) for c in unique}.issuperset({tuple(c) for c in colors})
 
+    def test_pack_max_size(self):
+        from PIL import Image
+
+        colors = g.np.array([[255, 0, 0], [0, 255, 0], [0, 0, 255], [9, 99, 199]])
+        uvs = [g.random((10, 2)) for _ in colors]
+        material = g.trimesh.visual.material
+
+        # check a regular image and one thin enough to round down to zero pixels
+        for size, reduced in (((64, 32), (16, 8)), ((64, 1), (16, 1))):
+            images = [Image.new("RGB", size, tuple(c)) for c in colors.tolist()]
+            simple = [material.SimpleMaterial(image=i) for i in images]
+            pbr = [material.PBRMaterial(baseColorTexture=i) for i in images]
+            for materials in (simple, pbr):
+                packed, uv = material.pack(materials, uvs, max_tex_size_individual=16)
+                texture = getattr(packed, "image", None) or packed.baseColorTexture
+                # padding is transparent so this is every pixel from an image
+                opaque = g.np.array(texture)[:, :, 3] > 0
+                assert opaque.sum() == len(images) * g.np.prod(reduced)
+                # every UV coordinate should still have the original color
+                new = g.trimesh.visual.color.uv_to_color(uv, texture)[:, :3]
+                assert (new == colors.repeat(10, axis=0)).all()
+
+    def test_concatenate_mixed(self):
+        from PIL import Image
+
+        # merging PBR with any other visual should keep the color of every vertex
+        pbr = g.get_mesh("BoxTextured.glb", force="mesh")
+        mask = pbr.copy()
+        # the cutoff is optional and defaults to 0.5
+        mask.visual.material.alphaMode = "MASK"
+        color = g.trimesh.creation.box()
+        color.visual.face_colors = [0, 0, 255, 255]
+        bare = g.trimesh.creation.box()
+
+        def colors(mesh):
+            visual = mesh.visual
+            return (
+                visual.to_color() if visual.kind == "texture" else visual
+            ).vertex_colors
+
+        for meshes in g.itertools.permutations([pbr, mask, color, bare], 2):
+            merged = g.trimesh.util.concatenate(meshes)
+            expected = g.np.vstack([colors(m) for m in meshes])
+            assert g.np.array_equal(colors(merged), expected)
+
+        # each part should keep its own roughness: 1.0 from the file, 0.9 by default
+        merged = g.trimesh.util.concatenate([pbr, bare])
+        rough = g.trimesh.visual.uv_to_color(
+            merged.visual.uv, merged.visual.material.metallicRoughnessTexture
+        )[:, 1]
+        assert set(rough[: len(pbr.vertices)]) == {255}
+        assert set(rough[len(pbr.vertices) :]) == {230}
+
+        # an alpha just below and just above the cutoff of 0.5
+        for alpha, expected in ((127, 0), (128, 255)):
+            mask.visual.material.baseColorTexture = Image.new(
+                "RGBA", (4, 4), (200, 100, 50, alpha)
+            )
+            merged = g.trimesh.util.concatenate([mask, bare])
+            assert set(colors(merged)[: len(mask.vertices), 3]) == {expected}
+
     def test_to_tex(self):
         m = g.trimesh.creation.box()
         color = [255, 0, 0, 255]
@@ -209,6 +270,25 @@ class TextureTest(g.unittest.TestCase):
         # should still be None on a copy
         c = m.copy()
         assert c.visual.uv is None
+
+    def test_solid_material_vertex_colors(self):
+        rgba = [204, 51, 26, 128]
+        material = g.trimesh.visual.material.PBRMaterial(baseColorFactor=rgba)
+        mesh = g.trimesh.creation.box()
+        mesh.visual = g.trimesh.visual.TextureVisuals(material=material)
+        expected = g.np.tile(rgba, (len(mesh.vertices), 1))
+        mesh.visual = mesh.visual.to_color()
+        g.np.testing.assert_array_equal(mesh.visual.vertex_colors, expected)
+
+        restored = g.trimesh.load_mesh(
+            g.io.BytesIO(mesh.export(file_type="ply")), file_type="ply"
+        )
+        g.np.testing.assert_array_equal(restored.visual.vertex_colors, expected)
+
+        detached = g.trimesh.visual.TextureVisuals(
+            uv=mesh.vertices[:, :2], material=material
+        )
+        g.np.testing.assert_array_equal(detached.to_color().vertex_colors, expected)
 
     def test_pbr_nouv_export(self):
         # Test that we can properly save and load a pbr material without uv and texture image.

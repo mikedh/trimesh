@@ -62,7 +62,7 @@ def major_axis(points):
     axis : (dimension,) float
       Vector along approximate major axis
     """
-    _U, S, V = np.linalg.svd(points)
+    _U, S, V = np.linalg.svd(points, full_matrices=False)
     axis = util.unitize(np.dot(S, V))
     return axis
 
@@ -753,25 +753,16 @@ class PointCloud(Geometry3D):
         return query_from_points(self.vertices, input_points, self.kdtree, **kwargs)
 
     def __add__(self, other):
-        if len(other.colors) == len(self.colors) == 0:
-            colors = None
-        else:
-            # preserve colors
-            # if one point cloud has no color property use black
-            other_colors = (
-                [[0, 0, 0, 255]] * len(other.vertices)
-                if len(other.colors) == 0
-                else other.colors
-            )
-            self_colors = (
-                [[0, 0, 0, 255]] * len(self.vertices)
-                if len(self.colors) == 0
-                else self.colors
-            )
-            colors = np.vstack((self_colors, other_colors))
-        return PointCloud(
-            vertices=np.vstack((self.vertices, other.vertices)), colors=colors
-        )
+        vertices = np.vstack((self.vertices, other.vertices))
+        colors = None
+        if len(self.colors) > 0 or len(other.colors) > 0:
+            # points without a color are black
+            colors = np.tile(np.array([0, 0, 0, 255], dtype=np.uint8), (len(vertices), 1))
+            if len(self.colors) > 0:
+                colors[: len(self.vertices)] = self.colors
+            if len(other.colors) > 0:
+                colors[len(self.vertices) :] = other.colors
+        return PointCloud(vertices=vertices, colors=colors)
 
     def estimate_normals(self, cluster_size=30) -> NDArray2D[np.float64]:
         """

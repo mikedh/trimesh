@@ -187,6 +187,15 @@ class Trimesh(Geometry3D):
         # (m, 3) int of triangle faces that references self.vertices
         self.faces = faces
 
+        # every quad is now two triangles in stacked blocks
+        if (
+            face_colors is not None
+            and np.shape(faces)[1:] == (4,)
+            and 0 < len(face_colors) == len(faces)
+            and np.ndim(face_colors[0]) == 1
+        ):
+            face_colors = [*face_colors, *face_colors]
+
         # store per-face and per-vertex attributes which will
         # be updated when an update_faces call is made
         self.face_attributes = {}

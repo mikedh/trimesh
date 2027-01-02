@@ -6,6 +6,23 @@ import trimesh
 
 
 class PBRTest(unittest.TestCase):
+    def test_packed_base_color(self):
+        from PIL import Image
+
+        from trimesh.visual.material import PBRMaterial, pack
+
+        image = Image.new("RGBA", (8, 8), (240, 180, 30, 200))
+        factors = [[255] * 4, [128, 64, 0, 128], [0, 255, 255, 255]]
+        materials = [
+            PBRMaterial(baseColorTexture=image, baseColorFactor=f, alphaMode="BLEND")
+            for f in factors
+        ]
+        uvs = [np.full((1, 2), 0.5)] * len(materials)
+        packed, uv = pack(materials, uvs)
+        pixels = trimesh.visual.uv_to_color(uv, packed.baseColorTexture)
+        expected = [[240, 180, 30, 200], [177, 95, 0, 100], [0, 180, 30, 200]]
+        np.testing.assert_array_equal(pixels, expected)
+
     def test_storage(self):
         p = trimesh.visual.material.PBRMaterial()
         assert isinstance(p, trimesh.visual.material.PBRMaterial)

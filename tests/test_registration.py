@@ -240,11 +240,13 @@ class RegistrationTest(g.unittest.TestCase):
             scan.sample(100, seed=0),
             matrix=next(g.random_transforms(1, translate=0.0)),
         )
-        truth_to_points, _cost = truth.register(points)
+        truth_to_points, cost = truth.register(points)
         truth.apply_transform(truth_to_points)
         distance = truth.nearest.on_surface(points)[1]
 
         assert distance.mean() < noise
+        # cost is the average squared distance, to within the ICP threshold
+        assert g.np.isclose(cost, (distance**2).mean(), rtol=0.0, atol=1e-5)
 
     def test_nricp(self):
         # Get two meshes that have a comparable shape

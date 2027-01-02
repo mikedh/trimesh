@@ -21,7 +21,7 @@ from ...resolvers import ResolverLike, ZipResolver
 from ...scene.cameras import Camera
 from ...scene.transforms import DEFAULT_BASE_FRAME
 from ...typed import NDArray, Stream
-from ...util import triangle_strips_to_faces, unique_name
+from ...util import triangle_fans_to_faces, triangle_strips_to_faces, unique_name
 from .extensions import handle_extensions, unregistered
 
 # magic numbers which have meaning in GLTF
@@ -55,10 +55,13 @@ _default_material = {
 }
 
 # GL geometry modes
-_GL_LINES = 1
 _GL_POINTS = 0
+_GL_LINES = 1
+_GL_LINE_LOOP = 2
+_GL_LINE_STRIP = 3
 _GL_TRIANGLES = 4
 _GL_STRIP = 5
+_GL_FAN = 6
 
 _EYE = np.eye(4)
 _EYE.flags.writeable = False
@@ -247,15 +250,18 @@ def export_glb(
     # make sure we didn't screw it up
     assert (len(content) % 4) == 0
 
+    # the total length including the header and both chunks in bytes
+    length = len(content) + len(buffer_data) + 28
+    if length > np.iinfo(np.uint32).max:
+        raise ValueError("GLB files can't be over 4 GiB, export as `gltf` instead")
+
     # the initial header of the file
     header = _byte_pad(
         np.array(
             [
                 _magic["gltf"],  # magic, turns into glTF
                 2,  # GLTF version
-                # length is the total length of the Binary glTF
-                # including Header and all Chunks, in bytes.
-                len(content) + len(buffer_data) + 28,
+                length,
                 # contentLength is the length, in bytes,
                 # of the glTF content (JSON)
                 len(content),
@@ -1654,24 +1660,26 @@ def _read_buffers(
                 # make name unique across multiple meshes
                 name = unique_name(name, meshes, counts=name_counts)
 
-                if mode == _GL_LINES:
-                    # load GL_LINES into a Path object
+                if mode in (_GL_LINES, _GL_LINE_LOOP, _GL_LINE_STRIP):
                     from ...path.entities import Line
 
                     kwargs["vertices"] = access[attr["POSITION"]]
-                    # GL_LINES are independent segments between pairs of vertices
                     if "indices" in p:
                         points = access[p["indices"]].reshape(-1)
                     else:
                         points = np.arange(len(kwargs["vertices"]))
-                    # start a new polyline where a segment doesn't
-                    # begin at the position the previous one ended
-                    ends = kwargs["vertices"][points]
-                    split = (ends[1:-1:2] != ends[2::2]).any(axis=1).nonzero()[0]
-                    kwargs["entities"] = [
-                        Line(points=np.append(i[::2], i[-1]))
-                        for i in np.split(points, split * 2 + 2)
-                    ]
+                    if mode == _GL_LINES:
+                        # Independent pairs start a new polyline at each gap.
+                        ends = kwargs["vertices"][points]
+                        split = (ends[1:-1:2] != ends[2::2]).any(axis=1).nonzero()[0]
+                        kwargs["entities"] = [
+                            Line(points=np.append(i[::2], i[-1]))
+                            for i in np.split(points, split * 2 + 2)
+                        ]
+                    else:
+                        kwargs["entities"] = [
+                            Line(points=points, closed=mode == _GL_LINE_LOOP)
+                        ]
 
                     # custom attributes starting with a `_`
                     custom = {
@@ -1680,12 +1688,16 @@ def _read_buffers(
                     if len(custom) > 0:
                         kwargs["vertex_attributes"] = custom
                 elif mode == _GL_POINTS:
-                    kwargs["vertices"] = access[attr["POSITION"]]
+                    # PointCloud stores points directly, so expand indexed attributes.
+                    points = slice(None)
+                    if "indices" in p:
+                        points = access[p["indices"]].reshape(-1)
+                    kwargs["vertices"] = access[attr["POSITION"]][points]
                     visuals = None
                     if "COLOR_0" in attr:
                         try:
                             # try to load vertex colors from the accessors
-                            colors = access[attr["COLOR_0"]]
+                            colors = access[attr["COLOR_0"]][points]
                             if len(colors) == len(kwargs["vertices"]):
                                 if visuals is None:
                                     # just pass to mesh as vertex color
@@ -1699,29 +1711,19 @@ def _read_buffers(
                             log.debug("failed to load colors", exc_info=True)
                     if visuals is not None:
                         kwargs["visual"] = visuals
-                elif mode in (_GL_TRIANGLES, _GL_STRIP):
-                    # get vertices from accessors
+                elif mode in (_GL_TRIANGLES, _GL_STRIP, _GL_FAN):
                     kwargs["vertices"] = access[attr["POSITION"]]
-                    # get faces from accessors
                     if "indices" in p:
-                        if mode == _GL_STRIP:
-                            # this is triangle strips
-                            flat = access[p["indices"]].reshape(-1)
-                            kwargs["faces"] = triangle_strips_to_faces([flat])
-                        else:
-                            kwargs["faces"] = access[p["indices"]].reshape((-1, 3))
+                        flat = access[p["indices"]].reshape(-1)
                     else:
-                        # indices are apparently optional and we are supposed to
-                        # do the same thing as webGL drawArrays?
-                        if mode == _GL_STRIP:
-                            kwargs["faces"] = triangle_strips_to_faces(
-                                np.array([np.arange(len(kwargs["vertices"]))])
-                            )
-                        else:
-                            # GL_TRIANGLES
-                            kwargs["faces"] = np.arange(
-                                len(kwargs["vertices"]), dtype=np.int64
-                            ).reshape((-1, 3))
+                        flat = np.arange(len(kwargs["vertices"]), dtype=np.int64)
+
+                    if mode == _GL_STRIP:
+                        kwargs["faces"] = triangle_strips_to_faces([flat])
+                    elif mode == _GL_FAN:
+                        kwargs["faces"] = triangle_fans_to_faces([flat])
+                    else:
+                        kwargs["faces"] = flat.reshape((-1, 3))
 
                     if "NORMAL" in attr:
                         # vertex normals are specified

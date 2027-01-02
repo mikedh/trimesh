@@ -5,6 +5,17 @@ except BaseException:
 
 
 class VisualTest(g.unittest.TestCase):
+    def test_vertex_color_concatenate(self):
+        from trimesh.visual.color import VertexColor
+
+        left = VertexColor([[1, 2, 3], [4, 5, 6]])
+        right = VertexColor([[7, 8, 9, 10]])
+        result = left.concatenate(right)
+        assert isinstance(result, VertexColor)
+        g.np.testing.assert_array_equal(
+            result.vertex_colors, [[1, 2, 3, 255], [4, 5, 6, 255], [7, 8, 9, 10]]
+        )
+
     def test_face_subset_texture_visuals(self):
         m = g.get_mesh("fuze.obj", force="mesh")
 
@@ -83,6 +94,14 @@ class VisualTest(g.unittest.TestCase):
         tree = g.spatial.cKDTree(ori)
         distances, _index = tree.query(check, k=1)
         assert distances.max() < 1e-8
+
+        # face colors should stay face colors and follow the faces exactly
+        m.visual.face_colors = random.integers(0, 255, size=(len(m.faces), 4))
+        check = m.submesh([face_index], repair=False)[0]
+        assert check.visual.kind == "face"
+        assert g.np.array_equal(
+            check.visual.face_colors, m.visual.face_colors[face_index]
+        )
 
     # def test_face_subset_vertex_color(self):
     #     import trimesh

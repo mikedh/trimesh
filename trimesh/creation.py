@@ -141,9 +141,10 @@ def revolve(
     single = np.tile(quad, per - 1).reshape((-1, 3))
     # `per` is basically the stride of the vertices
     single += np.tile(np.arange(per - 1), (2, 1)).T.reshape((-1, 1))
-    # remove any zero-area triangle
+    # remove any triangle with an edge short enough to be merged
     # this covers many cases without having to think too much
-    single = single[triangles.area(vertices[single]) > tol.merge]
+    edges = vertices[single] - vertices[np.roll(single, 1, axis=1)]
+    single = single[np.linalg.norm(edges, axis=2).min(axis=1) > tol.merge]
 
     # how much to offset each slice
     # note arange multiplied by vertex stride
@@ -241,7 +242,8 @@ def extrude_polygon(
 
     if mid_plane:
         translation = np.eye(4)
-        translation[2, 3] = abs(float(height)) / -2.0
+        # height is signed so a negative extrusion moves up
+        translation[2, 3] = float(height) / -2.0
         if transform is None:
             transform = translation
         else:

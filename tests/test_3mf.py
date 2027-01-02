@@ -282,6 +282,88 @@ def test_metadata():
     assert "Designer" not in loaded.metadata
 
 
+def test_export_references():
+    # every `objectid` has to reference an object defined earlier in the file
+    box = g.trimesh.creation.box()
+    scene = g.trimesh.Scene()
+    scene.graph.update(frame_to="assembly", translation=[10, 0, 0])
+    scene.graph.update(frame_from="assembly", frame_to="sub", translation=[0, 10, 0])
+    scene.add_geometry(box, node_name="part", parent_node_name="sub")
+    # only actual cameras should be skipped, not parts named like one
+    scene.add_geometry(box, node_name="camera_mount")
+    # nodes without any geometry below them can't be exported
+    scene.graph.update(frame_to="empty")
+    scene.graph.update(frame_from="empty", frame_to="empty_child")
+    assert scene.camera is not None
+    assert len(scene.lights) > 0
+
+    blob = scene.export(file_type="3mf")
+    with zipfile.ZipFile(g.io.BytesIO(blob)) as z:
+        root = g.trimesh.exchange.threemf.etree.fromstring(z.read("3D/3dmodel.model"))
+
+    defined = set()
+    for e in root.iter("{*}object", "{*}component", "{*}item"):
+        if e.tag.endswith("object"):
+            # an object is only defined once its element is closed
+            assert all(c.attrib["objectid"] in defined for c in e.iter("{*}component"))
+            defined.add(e.attrib["id"])
+        elif e.tag.endswith("item"):
+            assert e.attrib["objectid"] in defined
+    assert len(root.findall("{*}build/{*}item")) == 2
+
+    loaded = g.trimesh.load_scene(g.io.BytesIO(blob), file_type="3mf")
+    assert len(loaded.graph.nodes_geometry) == 2
+    assert g.np.allclose(loaded.bounds, scene.bounds)
+
+
+def test_export_base_frame():
+    # geometry can be on the base frame itself, alone or with children
+    scene = g.trimesh.Scene()
+    scene.add_geometry(g.trimesh.creation.box(), node_name="parent")
+    offset = g.tf.translation_matrix([5, 0, 0])
+    scene.add_geometry(
+        g.trimesh.creation.icosphere(),
+        node_name="child",
+        parent_node_name="parent",
+        transform=offset,
+    )
+    for node, count in (("parent", 2), ("child", 1)):
+        sub = scene.subscene(node)
+        blob = g.io.BytesIO(sub.export(file_type="3mf"))
+        loaded = g.trimesh.load_scene(blob, file_type="3mf")
+        assert len(loaded.graph.nodes_geometry) == count
+        assert g.np.allclose(loaded.bounds, sub.bounds)
+
+
+def test_repeated_partnumber():
+    # copies of the same object can have the same `partnumber`
+    scene = g.trimesh.Scene()
+    scene.geometry["bolt"] = g.trimesh.creation.box()
+    for i in range(3):
+        scene.graph.update(
+            frame_to=f"bolt_{i}", geometry="bolt", translation=[i * 5, 0, 0]
+        )
+    archive = {
+        k: v.read()
+        for k, v in g.trimesh.util.decompress(
+            g.io.BytesIO(scene.export(file_type="3mf")), file_type="zip"
+        ).items()
+    }
+    model = archive["3D/3dmodel.model"]
+    for i in range(3):
+        model = model.replace(f'partnumber="bolt_{i}"'.encode(), b'partnumber="M3"')
+    assert model.count(b'partnumber="M3"') == 3
+    archive["3D/3dmodel.model"] = model
+
+    loaded = g.trimesh.load_scene(
+        g.io.BytesIO(g.trimesh.util.compress(archive)), file_type="3mf"
+    )
+    assert len(loaded.geometry) == 1
+    assert len(loaded.graph.nodes_geometry) == 3
+    assert "M3" in loaded.graph.nodes_geometry
+    assert g.np.allclose(loaded.bounds, scene.bounds)
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     g.unittest.main()

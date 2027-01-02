@@ -1012,11 +1012,13 @@ class Scene(Geometry3D):
         edges = [e for e in graph.to_edgelist() if e[0] in nodes]
 
         # create a scene graph when
+        node_data = graph.transforms.node_data.get(node, {})
         graph = SceneGraph(base_frame=node)
         graph.from_edgelist(edges)
+        # the edge to `node` isn't included so copy its own geometry
+        graph.transforms.node_data[node].update(node_data)
 
-        geometry_names = {e[2]["geometry"] for e in edges if "geometry" in e[2]}
-        geometry = {k: self.geometry[k] for k in geometry_names}
+        geometry = {k: self.geometry[k] for k in graph.geometry_nodes}
         result = Scene(geometry=geometry, graph=graph)
         return result
 
@@ -1272,7 +1274,9 @@ class Scene(Geometry3D):
                 if "matrix" in edge_data[uv]:
                     props = edge_data[uv]
                     T = edge_data[uv]["matrix"].copy()
-                    T[:3, 3] *= scale
+                    # the translation is in the parent frame, not the base frame
+                    R = self.graph.get(uv[0])[0][:3, :3]
+                    T[:3, 3] = np.linalg.solve(R, R.dot(T[:3, 3]) * scale)
                     props["matrix"] = T
                     result.graph.update(frame_from=uv[0], frame_to=uv[1], **props)
             # Clear cache

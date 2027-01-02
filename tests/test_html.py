@@ -16,13 +16,23 @@ class ViewTest(g.unittest.TestCase):
         assert len(html) > 0
 
         # check it out as an LXML document
+        from html import unescape
+
         from lxml.html import fromstring
 
         h = fromstring(html)
 
-        # should have some children
-        children = list(h.body.iterchildren())
-        assert len(children) >= 2
+        # everything should be inlined into a single script
+        (script,) = h.iter("script")
+        assert script.get("src") is None
+        # the embedded GLB should be exactly the scene we exported
+        embedded = script.text_content().split("base64,", 1)[1].split('"', 1)[0]
+        assert g.base64.b64decode(embedded) == s.export(file_type="glb")
+
+        # escaping for `srcdoc` should be exactly undone by the browser
+        escaped = js.scene_to_html(s, escape_quotes=True)
+        assert '"' not in escaped
+        assert unescape(escaped) == html
 
         try:
             # make sure this is returning anything

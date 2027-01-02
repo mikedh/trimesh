@@ -182,8 +182,8 @@ flake8-implicit-str-concat = {"allow-multiline" = false}
 
 # ban debug and usually-a-bug imports in `trimesh` core library
 [tool.ruff.lint.per-file-ignores]
-# examples/tests/helpers/docs are allowed to print demo / diagnostic output
-"{examples,tests,helpers,docs}/*" = ["T20"]
+# examples/tests/helpers/docs/scripts are allowed to print demo / diagnostic output
+"{examples,tests,helpers,docs,scripts}/*" = ["T20"]
 # examples and docs are demos rather than tests so they're allowed to plot
 # and to be non-deterministic: they only need the printing exemption
 "{examples,docs}/*" = ["TID251"]
@@ -200,6 +200,7 @@ flake8-implicit-str-concat = {"allow-multiline" = false}
 # arbitrarily banned because I find it hard to understand
 # and it's almost always slower than slicing and dot products
 "numpy.einsum".msg = "einsum is banned: use numpy.dot or numpy.matmul"
+"re".msg = "regex is banned: use string methods like split, find and replace"
 
 [tool.codespell]
 skip = "*.js*,./docs/built/*,./docs/generate/*,./models*,*.toml"

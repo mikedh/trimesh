@@ -58,6 +58,31 @@ def test_rgba_signed_integer():
     assert (to_rgba([[255, 0, 0, 128]]) == [[255, 0, 0, 128]]).all()
 
 
+def test_quad_face_colors():
+    vertices = [[x, y, 0] for x in range(3) for y in range(2)]
+    faces = [[0, 2, 3, 1], [2, 4, 5, 3]]
+    colors = g.np.array([[255, 0, 0, 64], [0, 255, 0, 128]], dtype=g.np.uint8)
+    mesh = g.Trimesh(vertices, faces, face_colors=colors)
+
+    # Identify the source quad by position, independent of triangulation order.
+    source = mesh.triangles_center[:, 0].astype(int)
+    assert g.np.array_equal(g.np.bincount(source), [2, 2])
+    assert g.np.array_equal(mesh.visual.face_colors, colors[source])
+
+    # There may not be any quads at all.
+    empty = g.np.zeros((0, 4), dtype=g.np.int64)
+    assert len(g.Trimesh(vertices, empty, face_colors=empty).faces) == 0
+
+    # Colors supplied per triangle should pass through unchanged.
+    per_triangle = g.np.arange(16, dtype=g.np.uint8).reshape((4, 4))
+    mesh = g.Trimesh(vertices, faces, face_colors=per_triangle)
+    assert g.np.array_equal(mesh.visual.face_colors, per_triangle)
+
+    # ColorVisuals should still discard a ragged mix of RGB and RGBA rows.
+    mixed = [colors[0, :3], colors[1]]
+    assert not g.Trimesh(vertices, faces, face_colors=mixed).visual.defined
+
+
 def test_visual():
     mesh = g.get_mesh("featuretype.STL")
 
@@ -114,6 +139,8 @@ def test_hsv_rgba():
 
     # create some random HSV values in the 0.0 - 1.0 range
     hsv = g.random((100, 3))
+    # include every corner of the range as a hue of exactly 1.0 wraps to red
+    hsv = g.np.vstack((hsv, g.np.indices((2, 2, 2)).reshape((3, -1)).T))
 
     # run our conversion
     ours = hsv_to_rgba(hsv, dtype=g.np.float64)
