@@ -282,6 +282,22 @@ class GraphTest(g.unittest.TestCase):
                     assert len(v) == 2
 
 
+def test_traversal_closure(monkeypatch):
+    from unittest.mock import Mock
+
+    # Count only the work needed to construct the path.
+    monkeypatch.setattr(g.trimesh.constants.tol, "strict", False)
+    edges = [[0, 1], [1, 2], [0, 2], [3, 4], [4, 5], [0, 5]]
+    tree = Mock(wraps=g.trimesh.graph.cKDTree(edges))
+    split = g.trimesh.graph._split_traversal
+    assert g.np.array_equal(split(g.np.arange(3), tree), [[0, 1, 2, 0]])
+    assert tree.query.call_count == 1
+
+    # A jump changes the endpoints. Only the first piece should close.
+    parts = split(g.np.arange(6), tree)
+    assert [p.tolist() for p in parts] == [[0, 1, 2, 0], [3, 4, 5]]
+
+
 def check_engines(edges, nodes):
     """
     Make sure connected component graph engines are

@@ -547,37 +547,30 @@ def _split_traversal(traversal: NDArray, edges_tree) -> list[NDArray]:
     split : sequence of (p,) int
       Traversals split into only connected paths.
     """
-    # turn the (n,) traversal into (n-1, 2) edges
-    # save the original order of the edges for reconstruction
-    trav_edge = np.column_stack((traversal[:-1], traversal[1:]))
+    # Check the possible closing edge in the same query as the walk.
+    loop = np.concatenate((traversal, traversal[:1]))
+    pairs = np.column_stack((loop[:-1], loop[1:]))
+    pairs.sort(axis=1)
+    exists = edges_tree.query(pairs)[0] < 1e-10
 
-    # check to see if the traversal edges exists in the original edges
-    # the tree is holding the sorted edges so query after sorting
-    exists = edges_tree.query(np.sort(trav_edge, axis=1))[0] < 1e-10
-
-    if exists.all():
-        split = [traversal]
+    if exists[:-1].all():
+        if len(traversal) > 2 and traversal[0] != traversal[-1] and exists[-1]:
+            split = [loop]
+        else:
+            split = [traversal]
     else:
-        # contiguous groups of edges
-        blocks = grouping.blocks(exists, min_len=1, only_nonzero=True)
-        split = [
-            np.concatenate([trav_edge[:, 0][b], trav_edge[b[-1]][1:]]) for b in blocks
-        ]
-
-    # a traversal may be effectively closed so check
-    # to see if we need to add on the first index to the end
-    needs_close = np.array(
-        [
-            len(s) > 2
-            and s[0] != s[-1]
-            and edges_tree.query(sorted([s[0], s[-1]]))[0] < 1e-10
-            for s in split
-        ]
-    )
-
-    if needs_close.any():
-        for i in np.nonzero(needs_close)[0]:
-            split[i] = np.concatenate([split[i], split[i][:1]])
+        # A jump gives each piece its own endpoints to check for closure.
+        blocks = grouping.blocks(exists[:-1], min_len=1, only_nonzero=True)
+        split = []
+        for b in blocks:
+            s = loop[b[0] : b[-1] + 2].copy()
+            if (
+                len(s) > 2
+                and s[0] != s[-1]
+                and edges_tree.query(sorted([s[0], s[-1]]))[0] < 1e-10
+            ):
+                s = np.concatenate((s, s[:1]))
+            split.append(s)
 
     if tol.strict:
         for s in split:
