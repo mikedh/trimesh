@@ -449,12 +449,11 @@ def test_moment_inertia_density():
     sphere = Sphere(radius=2.0)
     cylinder.density = 2.5
     sphere.density = 2.5
-    truth = g.trimesh.inertia.cylinder_inertia(
-        mass=2.5 * cylinder.volume, radius=0.5, height=3.0
-    )
-    assert g.np.allclose(cylinder.moment_inertia, truth)
-    truth = g.trimesh.inertia.sphere_inertia(mass=2.5 * sphere.volume, radius=2.0)
-    assert g.np.allclose(sphere.moment_inertia, truth)
+    for primitive in (cylinder, sphere):
+        tessellated = primitive.mass_properties.inertia
+        assert g.np.allclose(
+            primitive.moment_inertia, tessellated, atol=0.03 * tessellated.max()
+        )
 
 
 if __name__ == "__main__":

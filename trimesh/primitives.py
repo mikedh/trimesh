@@ -402,7 +402,7 @@ class Cylinder(Primitive):
         """
 
         tensor = inertia.cylinder_inertia(
-            mass=self.volume * self._data.data.get("density", 1.0),
+            mass=self.volume * self._data.get("density", 1.0),
             radius=self.primitive.radius,
             height=self.primitive.height,
             transform=self.primitive.transform,
@@ -737,7 +737,7 @@ class Sphere(Primitive):
         tensor: (3, 3) float
           3D inertia tensor.
         """
-        mass = self.volume * self._data.data.get("density", 1.0)
+        mass = self.volume * self._data.get("density", 1.0)
         return inertia.sphere_inertia(mass=mass, radius=self.primitive.radius)
 
     def _create_mesh(self):
