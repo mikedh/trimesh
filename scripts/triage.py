@@ -7,6 +7,7 @@ the ones the maintainer approves using the `gh` CLI. Needs `gh` and `node`.
   python scripts/triage.py serve            build the page and serve it
   python scripts/triage.py wait             block until the maintainer needs you
   python scripts/triage.py propose N ...    answer the maintainer about one PR
+  python scripts/triage.py run              merge and close what was approved
 
 Approved PRs are merged into the branch which is checked out. Everything is one
 `Review` per PR in `build/triage/BRANCH/triage.json`, best first, which is saved
@@ -25,22 +26,20 @@ Instructions for agents
      [[{"number": 12, "action": "merge", "summary": "Fixes x by y.",
         "review": "What changed, how strong the test is, what to watch for."},
        {"number": 9, "action": "close", "summary": "Same fix but larger.",
-        "review": "...",
-        "post": "Closing since #12 fixes this with less code. -mikebot"}]]
+        "review": "..."}]]
    Use just the number, like `[[12, 9]]`, to keep a review you already stored.
    `action` is merge or close. Only use skip when a PR is waiting on something
    specific, and say what. `summary` is one sentence for the maintainer.
    `review` is a few plain sentences the maintainer reads beside the diff, and
    says what you ran and what you only read. It is never posted.
-   `post` is public, so it is one polite sentence at a 10th grade reading
-   level signed `-mikebot`. Only closes get one, unless the maintainer asks.
 4. Start `serve` and `wait` in the background. `wait` prints notes from the
    maintainer and actions which failed. Do what they ask, answer each one with
-   `propose`, then run `wait` again.
+   `propose N --reply "..."` which shows under their note, then run `wait` again.
+   Only pass the other options if the answer changes them.
 
-Only the maintainer approves and runs actions, using the page. Never edit
-`triage.json`, never send requests to the server, and never post, merge or
-close anything yourself.
+Only the maintainer approves actions and writes public comments, using the page.
+Never edit `triage.json`, never send requests to the server, and never post.
+Only use `run` when the maintainer tells you to merge and close.
 """
 
 import argparse
@@ -49,12 +48,11 @@ import ipaddress
 import json
 import socket
 import subprocess
-import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -87,19 +85,17 @@ class Review:
     review: str = ""
     reviewed: str = ""
 
-    # what to do: merge, close or skip, and the comment to post with it
+    # what to do: merge, close or skip, and the maintainer's public comment
     action: str = "skip"
     post: str = ""
-    # the agent's wording, to put back if the maintainer changes their mind
-    suggested: str = ""
 
     # empty until approved, then queued, running, and done, failed or held
     status: str = ""
     error: str = ""
 
-    # the last note to the agent, one which isn't sent yet, and
-    # when something was asked and which of those was answered
-    note: str = ""
+    # `{agent: bool, text: str}` for every note and reply, a note which isn't
+    # sent yet, and when something was asked and which of those was answered
+    chat: list[dict] = field(default_factory=list)
     typing: str = ""
     asked: float = 0.0
     answered: float = 0.0
@@ -118,28 +114,19 @@ class Review:
         Parameters
         ----------
         proposal
-          Has `action`, `summary`, `review` and optionally `post`.
+          Has `action`, `summary` and `review`.
         """
         if self.status in ("running", "done"):
             raise ValueError("already ran")
         action, summary = proposal["action"], proposal["summary"]
-        review, post = proposal["review"].strip(), proposal.get("post") or ""
+        review = proposal["review"].strip()
         if action not in ("merge", "close", "skip"):
             raise ValueError(f"unknown action: `{action}`")
         if not review:
             raise ValueError("needs a review")
         if not is_sentence(summary):
             raise ValueError(f"summary must be one sentence: `{summary}`")
-        if action == "close" and not post:
-            raise ValueError("closing needs a post")
-        if post:
-            if action != "close" and not self.asked:
-                raise ValueError("only closes get a post")
-            sentence = post.removesuffix(" -mikebot")
-            if sentence == post or not is_sentence(sentence):
-                raise ValueError(f"post must be one sentence then ` -mikebot`: `{post}`")
         self.action, self.summary, self.review = action, summary, review
-        self.post = self.suggested = post
         self.reviewed = self.head
         self.status = self.error = ""
 
@@ -163,7 +150,8 @@ class Review:
         self.post = request.get("post", self.post)
         self.typing = request.get("typing", self.typing)
         if "note" in request:
-            self.note, self.typing, self.asked = request["note"], "", time.time()
+            self.chat.append({"agent": False, "text": request["note"].strip()})
+            self.typing, self.asked = "", time.time()
         if request.get("approve"):
             self.status, self.error, self.post = "queued", "", self.post.strip()
         elif self.status == "queued" and request.keys() & {"action", "post", "approve"}:
@@ -281,7 +269,7 @@ def fetch() -> None:
         list(pool.map(download, stale))
 
     with editing() as reviews:
-        # keep what a running batch still needs even if it isn't open anymore
+        # keep what `run` still needs even if it isn't open anymore
         known = {
             n: r
             for n, r in reviews.items()
@@ -348,12 +336,16 @@ def propose(number: int, proposal: dict) -> None:
     number
       Pull request number.
     proposal
-      The new `action`, `summary`, `post` and `review`, which if
-      empty keeps the last review.
+      The `reply`, and a new `action`, `summary` or `review`
+      where None keeps the last one. Only a reply keeps an approval.
     """
     with editing() as reviews:
         current = reviews[number]
-        current.propose({**proposal, "review": proposal["review"] or current.review})
+        fields = ("action", "summary", "review")
+        changed = {k: proposal[k] for k in fields if proposal[k] is not None}
+        if changed:
+            current.propose({**asdict(current), **changed})
+        current.chat.append({"agent": True, "text": proposal["reply"]})
         current.answered = current.asked
 
 
@@ -363,7 +355,7 @@ def wait() -> None:
     """
     while True:
         waiting = {
-            r.number: {"status": r.status, "note": r.note, "error": r.error}
+            r.number: {"status": r.status, "chat": r.chat, "error": r.error}
             for r in load().values()
             if r.asked > r.answered and r.status not in ("running", "done")
         }
@@ -386,88 +378,42 @@ def queue() -> list[Review]:
     return sorted(queued, key=lambda r: r.action != "merge")
 
 
-class Batch:
+def run() -> None:
     """
-    Runs the approved actions, one batch at a time.
+    Merge and then close what the maintainer approved, saving how each went.
     """
+    if BRANCH == "main":
+        raise ValueError("refusing to merge into main")
+    # this raises if the branch was never pushed
+    gh("api", f"repos/{{owner}}/{{repo}}/branches/{BRANCH}")
+    with editing() as reviews:
+        for r in reviews.values():
+            # it was interrupted, and `act` checks if it already happened
+            if r.status == "running":
+                r.status = "queued"
 
-    def __init__(self):
-        self.running = threading.Lock()
-        # an interrupted action has to be confirmed again
+    failed = {}
+    for number in [r.number for r in queue()]:
         with editing() as reviews:
-            for r in reviews.values():
-                if r.status == "running":
-                    r.status = "queued"
-
-    def start(self, confirmed: list) -> None:
-        """
-        Run exactly the actions the maintainer confirmed.
-
-        Parameters
-        ----------
-        confirmed
-          The `[number, action, post]` rows that were on screen.
-        """
-        queued = queue()
-        if confirmed != [[r.number, r.action, r.post] for r in queued]:
-            raise ValueError("the queue changed since you looked, check it again")
-        if BRANCH == "main":
-            raise ValueError("refusing to merge into main")
-        found = subprocess.run(
-            ["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{BRANCH}"],
-            cwd=ROOT,
-            capture_output=True,
-        )
-        if found.returncode != 0:
-            raise ValueError(f"run `git push -u origin {BRANCH}` first")
-        if not self.running.acquire(blocking=False):
-            raise ValueError("already running")
-        threading.Thread(target=self.run, args=(queued,)).start()
-
-    def run(self, confirmed: list[Review]) -> None:
-        """
-        Run each action from its stored review, and save how it went.
-
-        Parameters
-        ----------
-        confirmed
-          What the maintainer confirmed.
-        """
-        failed = {}
+            r = reviews[number]
+            # the maintainer may have changed it while the others ran
+            if r.status != "queued":
+                continue
+            group = r.duplicate_of or number
+            if r.action == "close" and group in failed:
+                r.status, r.error = "held", f"#{failed[group]} did not merge"
+                continue
+            r.status = "running"
         try:
-            for shown in confirmed:
-                number, group = shown.number, shown.duplicate_of or shown.number
-                with editing() as reviews:
-                    r = reviews[number]
-                    # only run it if it's still exactly what was confirmed
-                    ready = (r.status, r.action, r.post, r.head) == (
-                        "queued",
-                        shown.action,
-                        shown.post,
-                        shown.head,
-                    )
-                    # the post may say another PR landed, so don't send it if that failed
-                    held = ready and r.action == "close" and group in failed
-                    if held:
-                        r.status, r.error = "held", f"#{failed[group]} did not merge"
-                    elif ready:
-                        r.status = "running"
-                if not ready and shown.action == "merge":
-                    failed[group] = number
-                if held or not ready:
-                    continue
-
-                try:
-                    status, error, asked = "done", act(r), r.asked
-                except Exception as E:
-                    status, error, asked = "failed", str(E), time.time()
-                    if r.action == "merge":
-                        failed[group] = number
-                with editing() as reviews:
-                    r = reviews[number]
-                    r.status, r.error, r.asked = status, error, asked
-        finally:
-            self.running.release()
+            status, error, asked = "done", act(r), r.asked
+        except RuntimeError as E:
+            status, error, asked = "failed", str(E), time.time()
+            if r.action == "merge":
+                failed[group] = number
+        with editing() as reviews:
+            r = reviews[number]
+            r.status, r.error, r.asked = status, error, asked
+        print(f"#{number} {r.action} {status} {error}", flush=True)
 
 
 def act(review: Review) -> str:
@@ -537,7 +483,6 @@ def serve(port: int) -> None:
     if not (FRONTEND / "node_modules").exists():
         subprocess.check_call(["npm", "ci"], cwd=FRONTEND)
     subprocess.check_call(["npm", "run", "triage"], cwd=FRONTEND)
-    batch = Batch()
 
     def is_ours(host: str) -> bool:
         # a website can point its own domain at this machine to get past the
@@ -548,10 +493,6 @@ def serve(port: int) -> None:
         except ValueError:
             known = ("localhost", socket.gethostname().lower())
             return name in known or name.endswith(".ts.net")
-
-    def edit(request: dict) -> None:
-        with editing() as reviews:
-            reviews[request["number"]].edit(request)
 
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *args):
@@ -571,7 +512,7 @@ def serve(port: int) -> None:
         def state(self) -> dict:
             # the page only needs what GitHub said once
             reviews = [{**asdict(r), "pr": None} for r in load().values()]
-            return {"reviews": reviews, "running": batch.running.locked()}
+            return {"reviews": reviews}
 
         def do_GET(self) -> None:
             if not is_ours(self.headers.get("Host", "")):
@@ -593,9 +534,13 @@ def serve(port: int) -> None:
             if not is_ours(host) or self.headers.get("Origin") != f"http://{host}":
                 self.reply(403, {"error": "wrong origin"})
                 return
+            if self.path != "/edit":
+                self.reply(404, {"error": "unknown path"})
+                return
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             try:
-                {"/edit": edit, "/run": batch.start}[self.path](data)
+                with editing() as reviews:
+                    reviews[data["number"]].edit(data)
             except (KeyError, ValueError) as E:
                 self.reply(409, {"error": str(E)})
                 return
@@ -615,21 +560,23 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("fetch")
     commands.add_parser("wait")
+    commands.add_parser("run")
     commands.add_parser("review").add_argument("file")
     server = commands.add_parser("serve")
     server.add_argument("--port", type=int, default=8765)
     answer = commands.add_parser("propose")
     answer.add_argument("number", type=int)
-    answer.add_argument("--action", required=True)
-    answer.add_argument("--summary", required=True)
-    answer.add_argument("--post", default="")
-    answer.add_argument("--review", default="", help="omit to keep the last one")
+    answer.add_argument("--reply", required=True)
+    for name in ("--action", "--summary", "--review"):
+        answer.add_argument(name, help="omit to keep the last one")
     args = parser.parse_args()
 
     if args.command == "fetch":
         fetch()
     elif args.command == "wait":
         wait()
+    elif args.command == "run":
+        run()
     elif args.command == "review":
         review(args.file)
     elif args.command == "serve":

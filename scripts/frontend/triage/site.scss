@@ -25,7 +25,7 @@ body {
     sans-serif;
 }
 main {
-  max-width: 1400px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 1.5rem 1.5rem 6rem;
 }
@@ -35,9 +35,9 @@ a {
 }
 header {
   display: grid;
-  gap: 0.5rem;
+  gap: 1rem;
   max-width: 75ch;
-  padding: 0 1rem 1.5rem;
+  padding: 2rem 0 3.5rem;
 }
 h1 {
   font-size: 2rem;
@@ -97,39 +97,82 @@ code {
 }
 .error {
   color: var(--close);
-  padding: 0 1rem 0.6rem 5.5rem;
+  padding: 0 1rem 0.6rem;
   white-space: pre-wrap;
 }
 
 // -- the list ------------------------------------------------------------------
+.cards,
 .group {
-  border-top: 1px solid var(--rule);
-  &:last-child {
-    border-bottom: 1px solid var(--rule);
-  }
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3rem;
+}
+article {
+  border: 1px solid var(--muted);
+  // fills the screen above the footer, and each side scrolls
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 6rem);
+  // a change inside one can't move anything outside it
+  contain: content;
+  scroll-margin-top: 1rem;
 }
 .duplicate {
-  margin-left: 2.5rem;
-  border-left: 3px solid var(--rule);
+  border-left: 4px solid var(--muted);
 }
-article.open {
-  outline: 2px solid var(--ink);
-  margin-bottom: 1.5rem;
-}
-.row,
-.row:hover:not(:disabled) {
+.row {
   display: grid;
-  grid-template-columns: 3.5rem 1fr 6.5rem 9rem;
-  gap: 1rem;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.6rem 1rem;
   align-items: baseline;
-  width: 100%;
-  padding: 0.7rem 1rem;
-  border: 0;
-  text-align: left;
-  white-space: normal;
-}
-.open > .row {
+  padding: 1.25rem 1.5rem;
+  border-bottom: 1px solid var(--rule);
   background: var(--shade);
+}
+.note {
+  grid-column: 1 / -1;
+  font-size: 1.25rem;
+  line-height: 1.35;
+  font-weight: 600;
+}
+// what was said beside the code it's about
+.sides {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  // the code fits a line of 88 characters
+  grid-template-columns: minmax(0, 1fr) 48rem;
+}
+.brief,
+.library {
+  min-width: 0;
+  overflow-y: auto;
+}
+.library {
+  padding: 0 1.5rem 1.5rem 0;
+  // which file this is stays visible
+  .path {
+    position: sticky;
+    top: 0;
+  }
+  .code {
+    font-size: 0.75rem;
+  }
+  .file:first-child {
+    margin-top: 0;
+  }
+}
+.brief {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+  justify-items: start;
+  padding: 1.5rem;
+}
+.done .brief,
+.queued .brief {
+  color: var(--muted);
 }
 .done .note,
 .queued .note {
@@ -141,7 +184,6 @@ article.open {
   color: var(--muted);
 }
 .size {
-  text-align: right;
   white-space: nowrap;
 }
 .plus {
@@ -162,45 +204,25 @@ article.open {
   }
 }
 
-// -- one open PR ---------------------------------------------------------------
-.detail {
-  padding: 1.25rem 1rem;
-}
-.columns {
+// -- what was said about a PR ---------------------------------------------------
+.about {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  margin: 1.25rem 0;
-  // single lines between the cells
-  gap: 1px;
-  background: var(--rule);
-  border: 1px solid var(--rule);
-}
-.panel {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
   gap: 0.75rem;
-  min-width: 0;
-  padding: 1rem;
-  background: var(--paper);
-  textarea {
-    flex: 1;
-    width: 100%;
-    min-height: 6.5rem;
-    border-color: var(--rule);
-    padding: 0.6rem 0.75rem;
-    resize: vertical;
-    &:disabled {
-      background: var(--shade);
-    }
+  width: 100%;
+  margin-top: 0.75rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--rule);
+  color: var(--ink);
+  h2 {
+    font-size: 1.1rem;
   }
-}
-.wide {
-  grid-column: 1 / -1;
 }
 .actions {
   display: flex;
   gap: 0.5rem;
+  button {
+    padding: 0.4rem 0.75rem;
+  }
 }
 [aria-pressed] {
   border-color: var(--rule);
@@ -238,12 +260,48 @@ article.open {
     font: 0.85rem/1.5 var(--mono);
   }
 }
+.decide {
+  display: grid;
+  gap: 0.6rem;
+  width: 100%;
+  textarea {
+    field-sizing: content;
+    border-color: var(--rule);
+    resize: vertical;
+  }
+}
+.chat {
+  display: grid;
+  gap: 0.6rem;
+  width: 100%;
+  color: var(--ink);
+  .mine,
+  .reply {
+    padding: 0.5rem 0.75rem;
+    background: var(--shade);
+  }
+  .reply {
+    margin-left: 1rem;
+    background: var(--paper);
+    border-left: 3px solid var(--ink);
+  }
+}
+.ask {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  textarea {
+    flex: 1;
+    min-width: 0;
+    field-sizing: content;
+    border-color: var(--rule);
+    resize: vertical;
+  }
+}
 .remark {
   width: 100%;
-  & + & {
-    border-top: 1px solid var(--rule);
-    padding-top: 0.75rem;
-  }
+  border-top: 1px solid var(--rule);
+  padding-top: 0.75rem;
 }
 
 // -- diffs ---------------------------------------------------------------------
@@ -272,14 +330,16 @@ article.open {
     min-width: 100%;
   }
   td {
-    padding: 0 0.75rem;
+    padding: 0 0.5rem;
     white-space: pre;
   }
   .line {
     color: var(--muted);
     text-align: right;
     user-select: none;
-    padding: 0 0.5rem;
+    // only as wide as the numbers
+    width: 1px;
+    padding: 0 0.25rem;
   }
 }
 .add {
@@ -329,42 +389,15 @@ footer {
   background: var(--paper);
   border: 2px solid var(--close);
 }
-dialog {
-  width: min(900px, 94vw);
-  max-height: 86vh;
-  padding: 1.5rem;
-  color: var(--ink);
-  background: var(--paper);
-  border: 2px solid var(--ink);
-  &::backdrop {
-    background: #0006;
-  }
-  li {
-    margin-bottom: 0.9rem;
-  }
-}
-.post {
-  border-left: 3px solid var(--ink);
-  padding-left: 0.75rem;
-}
-
-@media (max-width: 800px) {
+@media (max-width: 1100px) {
   main {
     padding: 1rem 0 6rem;
   }
-  .columns {
-    grid-template-columns: 1fr;
+  .sides {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr 1fr;
   }
-  .row,
-  .row:hover:not(:disabled) {
-    grid-template-columns: 3.5rem 1fr auto;
-    gap: 0.25rem 0.75rem;
-    .note {
-      grid-column: 1 / -1;
-      grid-row: 2;
-    }
-  }
-  .error {
-    padding-left: 1rem;
+  .library {
+    padding: 0;
   }
 }

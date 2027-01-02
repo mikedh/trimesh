@@ -1,4 +1,4 @@
-// every open pull request in one ranked list: read the diff, decide, then run the batch
+// every open pull request in one ranked list: read the diff, and decide
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { type File, highlight, parse } from "./diff.ts";
@@ -28,35 +28,57 @@ type Review = {
   review: string;
   action: Action;
   post: string;
-  suggested: string;
   status: "" | "queued" | "running" | "done" | "failed" | "held";
   error: string;
-  note: string;
+  chat: { agent: boolean; text: string; sending?: boolean }[];
   typing: string;
   asked: number;
   answered: number;
 };
-type State = { reviews: Review[]; running: boolean };
+type State = { reviews: Review[] };
 type Data = State & { branch: string; prs: Record<string, PR> };
-type Edit = Partial<Pick<Review, "action" | "post" | "typing">>;
-type Send = (path: string, body: unknown) => Promise<boolean>;
+// a change to one review, see `Review.edit` in `triage.py`
+type Edit = { number: number; action?: Action; post?: string; typing?: string; note?: string; approve?: boolean; head?: string };
+type Send = (change: Edit) => void;
 
 // files with more changed lines than this start collapsed
 const LARGE = 300;
 const STOPPED = "the server stopped, so nothing is being saved";
 
-// edits which the server hasn't saved yet
-const unsaved = new Map<number, Edit>();
-// requests go one at a time so an older one can't replace a newer one
-let sending: Promise<unknown> = Promise.resolve();
-function inOrder<T>(request: () => Promise<T>): Promise<T> {
-  const result = sending.then(request);
-  sending = result;
-  return result;
+// changes the server hasn't saved yet, which the page already shows
+const queue: Edit[] = [];
+let changes = 0;
+const isDraft = (change: Edit) => change.note === undefined && change.approve === undefined;
+
+// show a change before it is saved, with the same rules as `Review.edit`
+function preview(review: Review, { note, approve, head, ...change }: Edit): Review {
+  const next = { ...review, ...change };
+  if (note !== undefined) {
+    next.chat = [...next.chat, { agent: false, text: note, sending: true }];
+    next.typing = "";
+  }
+  if (approve) Object.assign(next, { status: "queued", error: "", post: next.post.trim() });
+  else if (next.status === "queued" && (change.action ?? change.post ?? approve) !== undefined) next.status = "";
+  return next;
 }
 
 function DiffFile({ file }: { file: File }) {
   const [open, setOpen] = useState(file.added + file.removed <= LARGE);
+  // highlighting is slow, so don't repeat it whenever anything on the page changes
+  const table = useMemo(
+    () => (
+      <table>
+        {file.lines.map((line) => (
+          <tr class={line.kind}>
+            <td class="line">{line.old || ""}</td>
+            <td class="line">{line.new || ""}</td>
+            <td dangerouslySetInnerHTML={{ __html: highlight(file.path, line.text) }} />
+          </tr>
+        ))}
+      </table>
+    ),
+    [file],
+  );
   return (
     <section class="file">
       <button class="path" onClick={() => setOpen(!open)}>
@@ -64,19 +86,7 @@ function DiffFile({ file }: { file: File }) {
         <Size added={file.added} removed={file.removed} />
         <span class="muted">{open ? "hide" : "show"}</span>
       </button>
-      {open && (
-        <div class="code">
-          <table>
-            {file.lines.map((line) => (
-              <tr class={line.kind}>
-                <td class="line">{line.old || ""}</td>
-                <td class="line">{line.new || ""}</td>
-                <td dangerouslySetInnerHTML={{ __html: highlight(file.path, line.text) }} />
-              </tr>
-            ))}
-          </table>
-        </div>
-      )}
+      {open && <div class="code">{table}</div>}
     </section>
   );
 }
@@ -106,86 +116,119 @@ function Size({ added, removed }: { added: number; removed: number }) {
   );
 }
 
-function Decide(props: { pr: PR; review: Review; send: Send; next: () => void }) {
-  const { pr, send, next } = props;
-  const { number } = pr;
-  const [, redraw] = useState(0);
-  const review = { ...props.review, ...unsaved.get(number) };
-  const { action, post, typing } = review;
-  // every change is saved as it is made
-  const edit = async (change: Edit) => {
-    const changed = { ...unsaved.get(number), ...change };
-    unsaved.set(number, changed);
-    redraw((n) => n + 1);
-    if ((await send("/edit", { number, ...changed })) && unsaved.get(number) === changed) unsaved.delete(number);
-  };
-  const choose = (chosen: Action) => {
-    if (chosen === action) return;
-    // a suggested post was written to close, so don't merge with it
-    const untouched = post === "" || post === review.suggested;
-    edit({ action: chosen, post: untouched ? (chosen === "close" ? review.suggested : "") : post });
-  };
-  const approve = async () => {
-    if (await send("/edit", { number, action, post, approve: true, head: pr.headRefOid })) next();
-  };
-  const ask = async () => {
-    if (await send("/edit", { number, note: typing })) redraw((n) => n + 1);
-  };
-  if (review.status === "done" || review.status === "running") return null;
-  const waiting = review.asked > review.answered;
+// a diff with the library first, scrolled to the library hunk which changes the most code
+function Changes({ library, others }: { library: File[]; others: File[] }) {
+  const box = useRef<HTMLDivElement>(null);
+  const code = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    let best: { row?: Element; size: number } = { size: 0 };
+    let hunk = { ...best };
+    for (const row of code.current!.querySelectorAll("tr")) {
+      if (row.className === "hunk") hunk = { size: 0 };
+      // comments and blank lines aren't what a change is about
+      const text = row.lastElementChild!.textContent!.trim();
+      if (!["add", "del"].includes(row.className) || !text || text.startsWith("#")) continue;
+      hunk = { row: hunk.row ?? row, size: hunk.size + 1 };
+      if (hunk.size > best.size) best = hunk;
+    }
+    if (!best.row) return;
+    // leave room above it for the file name and a few lines of context
+    const offset = best.row.getBoundingClientRect().top - box.current!.getBoundingClientRect().top;
+    box.current!.scrollTop = offset - 130;
+  }, [library]);
   return (
-    <>
-      <section class="panel">
-        <h3>Decision and public comment</h3>
-        <div class="actions">
-          {(["merge", "close", "skip"] as const).map((choice) => (
-            <button class={choice} aria-pressed={choice === action} onClick={() => choose(choice)}>
-              {choice}
-            </button>
-          ))}
-        </div>
-        <textarea
-          aria-label="public comment"
-          disabled={action === "skip"}
-          placeholder={action === "skip" ? "skip leaves the PR open and posts nothing" : "empty posts nothing"}
-          value={action === "skip" ? "" : post}
-          onInput={(event) => edit({ post: event.currentTarget.value })}
-        />
-        {review.status === "queued" ? (
-          <button onClick={() => send("/edit", { number, approve: false })}>undo approval</button>
-        ) : (
-          <button class="primary" onClick={approve}>
-            approve {action}
-          </button>
-        )}
-      </section>
-      <section class="panel">
-        <h3>Private note to the agent</h3>
-        {review.note && (
-          <p class="muted">
-            you: {review.note} {waiting && <em>(waiting for the agent)</em>}
-          </p>
-        )}
-        <textarea
-          aria-label="note to the agent"
-          placeholder="ask for a change or a closer look"
-          value={typing}
-          onInput={(event) => edit({ typing: event.currentTarget.value })}
-        />
-        <button disabled={!typing.trim()} onClick={ask}>
-          send note
-        </button>
-      </section>
-    </>
+    <div class="library" ref={box} tabIndex={0}>
+      <div ref={code}>
+        {library.map((file) => (
+          <DiffFile file={file} />
+        ))}
+        {library.length === 0 && <p class="muted">doesn't change the library</p>}
+      </div>
+      {others.map((file) => (
+        <DiffFile file={file} />
+      ))}
+    </div>
   );
 }
 
-function Detail(props: { pr: PR; review: Review; send: Send; next: () => void }) {
-  const { pr } = props;
-  const files = useMemo(() => parse(pr.diff), [pr]);
+// private notes to the agent with its replies under them
+function Chat({ review, send }: { review: Review; send: Send }) {
+  const { number } = review;
+  const { typing } = review;
+  const ask = () => typing.trim() && send({ number, note: typing });
+  const finished = review.status === "done" || review.status === "running";
+  return (
+    <div class="chat">
+      {review.chat.map(({ agent, text, sending }) => (
+        <div class={agent ? "reply" : "mine"}>
+          <b>{agent ? "agent" : "you"}</b> {sending && <span class="muted">sending...</span>}
+          <Prose text={text} />
+        </div>
+      ))}
+      {review.asked > review.answered && !finished && <p class="muted">waiting for the agent</p>}
+      {!finished && (
+        <div class="ask">
+          <textarea
+            rows={1}
+            aria-label="note to the agent"
+            placeholder="ask the agent, this isn't posted"
+            value={typing}
+            onInput={(event) => send({ number, typing: event.currentTarget.value })}
+            onKeyDown={(event) => {
+              // shift and enter is a new line, and some languages use enter to pick a word
+              if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+              event.preventDefault();
+              if (!event.repeat) ask();
+            }}
+          />
+          <button disabled={!typing.trim()} onClick={ask}>
+            send
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// every button which decides a PR, and the comment to post with it
+function Decide({ pr, review, send }: { pr: PR; review: Review; send: Send }) {
+  const { number } = pr;
+  const { action, post } = review;
+  const approve = () => send({ number, action, post, approve: true, head: pr.headRefOid });
+  if (review.status === "done" || review.status === "running") return null;
+  return (
+    <div class="decide">
+      <div class="actions">
+        {(["merge", "close", "skip"] as const).map((choice) => (
+          <button class={choice} aria-pressed={choice === action} onClick={() => choice !== action && send({ number, action: choice })}>
+            {choice}
+          </button>
+        ))}
+        {review.status === "queued" ? (
+          <button onClick={() => send({ number, approve: false })}>undo approval</button>
+        ) : (
+          <button class="primary" disabled={action === "skip"} onClick={approve}>
+            approve {action}
+          </button>
+        )}
+      </div>
+      {action !== "skip" && (
+        <textarea
+          aria-label="public comment"
+          placeholder="public comment, empty posts nothing"
+          value={post}
+          onInput={(event) => send({ number, post: event.currentTarget.value })}
+        />
+      )}
+    </div>
+  );
+}
+
+// what the author and everyone else said about it
+function About({ pr }: { pr: PR }) {
   const remarks = [...pr.comments, ...pr.reviews].filter((remark) => remark.body);
   return (
-    <div class="detail">
+    <div class="about">
       <h2>{pr.title}</h2>
       <p class="muted">
         {pr.author.login}
@@ -203,155 +246,148 @@ function Detail(props: { pr: PR; review: Review; send: Send; next: () => void })
           open on GitHub
         </a>
       </p>
-      <div class="columns">
-        <section class="panel wide">
-          <h3>Agent review</h3>
-          <Prose text={props.review.review || "not reviewed yet"} />
-        </section>
-        <Decide {...props} />
-        <section class="panel">
-          <h3>Description</h3>
-          <Prose text={pr.body || "no description"} />
-        </section>
-        <section class="panel">
-          <h3>Discussion</h3>
-          {remarks.length === 0 && <p class="muted">no comments</p>}
-          {remarks.map((remark) => (
-            <div class="remark">
-              <b>{remark.author?.login ?? "ghost"}</b>
-              <Prose text={remark.body} />
-            </div>
-          ))}
-        </section>
-      </div>
-      {files.map((file) => (
-        <DiffFile file={file} />
+      <Prose text={pr.body || "no description"} />
+      {remarks.map((remark) => (
+        <div class="remark">
+          <b>{remark.author?.login ?? "ghost"}</b>
+          <Prose text={remark.body} />
+        </div>
       ))}
     </div>
   );
 }
 
-function Row(props: {
-  pr: PR;
-  duplicate: boolean;
-  open: boolean;
-  toggle: () => void;
-  review: Review;
-  send: Send;
-  next: () => void;
-}) {
-  const { pr, review, open } = props;
-  const row = useRef<HTMLElement>(null);
-  // the PR which just closed above this one moved everything
-  useLayoutEffect(() => {
-    if (open) row.current!.scrollIntoView({ block: "start" });
-  }, [open]);
+// one PR fills the screen, with what was said beside the code it's about
+function Card(props: { pr: PR; duplicate: boolean; review: Review; send: Send }) {
+  const { pr, review, send } = props;
   const waiting = review.asked > review.answered && review.status === "";
+  // most of a diff is usually tests, so the library goes first
+  const [library, others] = useMemo(() => {
+    const files = parse(pr.diff);
+    const shipped = (file: File) => file.path.startsWith("trimesh/");
+    return [files.filter(shipped), files.filter((file) => !shipped(file))];
+  }, [pr]);
+  const total = (key: "added" | "removed") => library.reduce((sum, file) => sum + file[key], 0);
   const status = waiting ? "waiting" : review.status;
-  return (
-    <article ref={row} class={`${props.duplicate ? "duplicate" : ""} ${open ? "open" : ""} ${status}`}>
-      <button class="row" onClick={props.toggle} aria-expanded={open}>
+  // only redraw a PR which changed, as typing redraws the page
+  const card = () => (
+    <article class={`${props.duplicate ? "duplicate" : ""} ${status}`}>
+      <div class="row">
         <span class="number">#{pr.number}</span>
-        <span class="note"><Inline text={review.summary || pr.title} /></span>
-        <Size added={pr.additions} removed={pr.deletions} />
+        <span class="size">
+          <Size added={total("added")} removed={total("removed")} /> of <Size added={pr.additions} removed={pr.deletions} />
+        </span>
         <span class={`chip ${review.action}`}>
           {status && (status === "queued" ? "approved " : `${status} `)}
           {review.summary ? review.action : "unreviewed"}
         </span>
-      </button>
+        <span class="note"><Inline text={review.summary || pr.title} /></span>
+      </div>
       {review.error && <p class="error">{review.error}</p>}
-      {open && <Detail {...props} />}
+      <div class="sides">
+        <div class="brief" tabIndex={0}>
+          <Prose text={review.review || "not reviewed yet"} />
+          <Decide pr={pr} review={review} send={send} />
+          <Chat review={review} send={send} />
+          <About pr={pr} />
+        </div>
+        <Changes library={library} others={others} />
+      </div>
     </article>
   );
+  return useMemo(card, [pr, review, props.duplicate]);
 }
 
-function Confirm({ data, send }: { data: Data; send: Send }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const queued = data.reviews.filter((r) => r.status === "queued" && r.action !== "skip");
-  queued.sort((a, b) => Number(a.action !== "merge") - Number(b.action !== "merge"));
-  const rows = queued.map((r) => [r.number, r.action, r.post] as const);
+function Footer({ data }: { data: Data }) {
   const decided = data.reviews.filter((r) => r.status).length;
-  const run = () => {
-    // exactly what is on screen, the server refuses anything else
-    send("/run", rows);
-    dialog.current!.close();
+  const next = () => {
+    const cards = [...document.querySelectorAll("article:not(.queued, .running, .done)")];
+    // the first one below the top of the screen, or start over
+    const below = cards.find((card) => card.getBoundingClientRect().top > 20);
+    (below ?? cards[0])?.scrollIntoView();
   };
   return (
     <footer>
       <span class="muted">
         {decided} of {data.reviews.length} decided, merging into <code>{data.branch}</code>
       </span>
-      <button class="primary" disabled={!rows.length || data.running} onClick={() => dialog.current!.showModal()}>
-        {data.running ? "running" : `run ${rows.length}`}
-      </button>
-      <dialog ref={dialog}>
-        <h2>
-          Run these {rows.length} on GitHub, merging into <code>{data.branch}</code>
-        </h2>
-        <ol>
-          {rows.map(([number, action, post]) => (
-            <li>
-              <span class={`chip ${action}`}>{action}</span> #{number} {data.prs[number]?.title}
-              <p class={post ? "post" : "muted"}>{post || "posts nothing"}</p>
-            </li>
-          ))}
-        </ol>
-        <div class="actions">
-          <button onClick={() => dialog.current!.close()}>cancel</button>
-          <button class="primary" onClick={run}>
-            run all {rows.length}
-          </button>
-        </div>
-      </dialog>
+      <button onClick={next}>scroll to next decision</button>
     </footer>
   );
 }
 
 function App({ initial }: { initial: Data }) {
   const [data, setData] = useState(initial);
-  const [open, setOpen] = useState(0);
   const [error, setError] = useState("");
-  const merge = (state: State) => setData((old) => ({ ...old, ...state }));
+  const [, redraw] = useState(0);
+  const merge = (state: State) =>
+    setData((old) => {
+      // reviews which are the same stay the same object, so they aren't redrawn
+      const before = new Map(old.reviews.map((r) => [JSON.stringify(r), r]));
+      return { ...old, ...state, reviews: state.reviews.map((r) => before.get(JSON.stringify(r)) ?? r) };
+    });
 
-  // the agent's answers and the progress of a run, both from this machine
+  // the agent's answers and how merging went, both from this machine
   useEffect(() => {
     const poll = async () => {
+      const before = changes;
       try {
-        merge(await (await fetch("/state.json", { signal: AbortSignal.timeout(5000) })).json());
+        const state = await (await fetch("/state.json", { signal: AbortSignal.timeout(5000) })).json();
+        // this may be from before something which changed while it loaded
+        if (before === changes && !queue.length) merge(state);
         setError((old) => (old === STOPPED ? "" : old));
       } catch {
         setError(STOPPED);
       }
-      setTimeout(() => inOrder(poll), 2000);
+      setTimeout(poll, 2000);
     };
-    setTimeout(() => inOrder(poll), 2000);
+    setTimeout(poll, 2000);
   }, []);
 
-  const request: Send = async (path, body) => {
-    try {
-      const response = await fetch(path, { method: "POST", body: JSON.stringify(body) });
-      const result = await response.json();
-      if (response.ok) merge(result);
-      setError(response.ok ? "" : result.error);
-      return response.ok;
-    } catch {
-      setError(STOPPED);
-      return false;
+  // one at a time, so an older change can't replace a newer one
+  const saving = useRef(false);
+  const save = async () => {
+    if (saving.current) return;
+    saving.current = true;
+    while (queue.length) {
+      const change = queue[0];
+      try {
+        const response = await fetch("/edit", { method: "POST", body: JSON.stringify(change) });
+        const result = await response.json();
+        if (response.ok) merge(result);
+        setError(response.ok ? "" : result.error);
+      } catch {
+        setError(STOPPED);
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        continue;
+      }
+      queue.shift();
+      redraw((n) => n + 1);
     }
+    saving.current = false;
   };
-  const send: Send = (path, body) => inOrder(() => request(path, body));
+  const send: Send = (change) => {
+    changes += 1;
+    const last = queue.at(-1);
+    // typing replaces a draft which hasn't started saving
+    if (queue.length > 1 && last && last.number === change.number && isDraft(last) && isDraft(change)) {
+      queue[queue.length - 1] = { ...last, ...change };
+    } else queue.push(change);
+    redraw((n) => n + 1);
+    save();
+  };
+  const shown: Data = {
+    ...data,
+    reviews: data.reviews.map((r) => queue.filter((edit) => edit.number === r.number).reduce(preview, r)),
+  };
 
   // already best first, with duplicates after the PR they repeat
-  const reviews = data.reviews.filter((r) => r.number in data.prs);
+  const reviews = shown.reviews.filter((r) => r.number in data.prs);
   const groups = new Map<number, Review[]>();
   for (const r of reviews) {
     const best = r.duplicate_of || r.number;
     groups.set(best, [...(groups.get(best) ?? []), r]);
   }
-  const next = (number: number) => {
-    const later = reviews.slice(reviews.findIndex((r) => r.number === number) + 1);
-    setOpen(later.find((r) => !r.status)?.number ?? 0);
-  };
   return (
     <>
       <main>
@@ -359,32 +395,26 @@ function App({ initial }: { initial: Data }) {
           <h1>Trimesh Merge Review Dashboard</h1>
           <p>
             Every open trimesh PR that isn't yours, ranked best first by an agent that read the diffs. Each review says if
-            it also ran the code. Open one to read it, then approve a merge or close, or send the agent a note.
+            it also ran the code. Scroll the left side for the description and discussion, and the right for the tests. Sizes are
+            the library and then the whole PR.
           </p>
           <p>
-            Nothing reaches GitHub until you press run and confirm. Merges go into <code>{data.branch}</code>, not{" "}
+            This page only saves decisions, it can't change anything on GitHub. Merges go into <code>{data.branch}</code>, not{" "}
             <code>main</code>.
           </p>
         </header>
+        <div class="cards">
         {[...groups.values()].map((group) => (
           <div class="group">
             {group.map((r, index) => (
-              <Row
-                key={r.number}
-                pr={data.prs[r.number]}
-                review={r}
-                duplicate={index > 0}
-                open={open === r.number}
-                toggle={() => setOpen(open === r.number ? 0 : r.number)}
-                send={send}
-                next={() => next(r.number)}
-              />
+              <Card key={r.number} pr={data.prs[r.number]} review={r} duplicate={index > 0} send={send} />
             ))}
           </div>
         ))}
+        </div>
       </main>
       {error && <p class="toast error">{error}</p>}
-      <Confirm data={data} send={send} />
+      <Footer data={shown} />
     </>
   );
 }
