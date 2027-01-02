@@ -252,6 +252,9 @@ def test_revolve_small():
             assert small.is_volume
             assert g.np.array_equal(small.faces, full.faces)
 
+    # a segment much shorter than the rest of the profile shouldn't leave a hole
+    assert c.revolve([[0, 0], [1000, 0], [1000, 1e-6], [0, 10]]).is_volume
+
 
 def test_annulus():
     """

@@ -141,12 +141,10 @@ def revolve(
     single = np.tile(quad, per - 1).reshape((-1, 3))
     # `per` is basically the stride of the vertices
     single += np.tile(np.arange(per - 1), (2, 1)).T.reshape((-1, 1))
-    # remove any zero-area triangle
+    # remove any triangle with an edge short enough to be merged
     # this covers many cases without having to think too much
-    # compare to the longest edge so small shapes keep their faces
-    tri = vertices[single]
-    longest = ((tri - np.roll(tri, 1, axis=1)) ** 2).sum(axis=2).max(axis=1)
-    single = single[triangles.area(tri) > tol.merge * longest]
+    edges = vertices[single] - vertices[np.roll(single, 1, axis=1)]
+    single = single[np.linalg.norm(edges, axis=2).min(axis=1) > tol.merge]
 
     # how much to offset each slice
     # note arange multiplied by vertex stride
