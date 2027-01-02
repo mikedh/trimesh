@@ -1680,12 +1680,18 @@ def _read_buffers(
                     if len(custom) > 0:
                         kwargs["vertex_attributes"] = custom
                 elif mode == _GL_POINTS:
-                    kwargs["vertices"] = access[attr["POSITION"]]
+                    # PointCloud stores points directly, so expand indexed attributes.
+                    points = (
+                        access[p["indices"]].reshape(-1)
+                        if "indices" in p
+                        else slice(None)
+                    )
+                    kwargs["vertices"] = access[attr["POSITION"]][points]
                     visuals = None
                     if "COLOR_0" in attr:
                         try:
                             # try to load vertex colors from the accessors
-                            colors = access[attr["COLOR_0"]]
+                            colors = access[attr["COLOR_0"]][points]
                             if len(colors) == len(kwargs["vertices"]):
                                 if visuals is None:
                                     # just pass to mesh as vertex color
