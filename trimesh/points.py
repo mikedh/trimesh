@@ -62,7 +62,7 @@ def major_axis(points):
     axis : (dimension,) float
       Vector along approximate major axis
     """
-    _U, S, V = np.linalg.svd(points)
+    _U, S, V = np.linalg.svd(points, full_matrices=False)
     axis = util.unitize(np.dot(S, V))
     return axis
 
