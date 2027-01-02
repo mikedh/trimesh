@@ -1,5 +1,6 @@
 import base64
 import json
+import math
 from collections import defaultdict, deque
 from copy import deepcopy
 
@@ -172,11 +173,12 @@ def transform_to_matrices(transform: str) -> NDArray[np.float64]:
     matrices : (n, 3, 3) float
       Multiple transformation matrices from input transform string
     """
+    # commas and whitespace are both allowed as separators
     # split the transform string in to components of:
     # (operation, args) i.e. (translate, '-1.0, 2.0')
     components = [
         [j.strip() for j in i.strip().split("(") if len(j) > 0]
-        for i in transform.lower().split(")")
+        for i in transform.lower().replace(",", " ").split(")")
         if len(i) > 0
     ]
     # store each matrix without dotting
@@ -187,11 +189,8 @@ def transform_to_matrices(transform: str) -> NDArray[np.float64]:
         elif len(line) != 2:
             raise ValueError("should always have two components!")
         key, args = line
-        # transforms may be separated by commas as well as whitespace
-        key = key.strip(", \t\r\n\f")
         # convert string args to array of floats
-        # support either comma or space delimiter
-        values = np.array([float(i) for i in args.replace(",", " ").split()])
+        values = np.array([float(i) for i in args.split()])
         if key == "translate":
             # convert translation to a (3, 3) homogeneous matrix
             # where an omitted `ty` is zero
@@ -217,10 +216,13 @@ def transform_to_matrices(transform: str) -> NDArray[np.float64]:
             mat = _IDENTITY.copy()
             mat[:2, :2] *= values
             matrices.append(mat)
-        elif key in ("skewx", "skewy"):
-            # shear along one axis by an angle in degrees
+        elif key == "skewx":
             mat = _IDENTITY.copy()
-            mat[(0, 1) if key == "skewx" else (1, 0)] = np.tan(np.radians(values[0]))
+            mat[0, 1] = np.tan(np.radians(values[0]))
+            matrices.append(mat)
+        elif key == "skewy":
+            mat = _IDENTITY.copy()
+            mat[1, 0] = np.tan(np.radians(values[0]))
             matrices.append(mat)
         else:
             log.debug(f"unknown SVG transform: {key}")
@@ -256,10 +258,12 @@ def _svg_path_convert(paths: Iterable, shapes: Iterable, force=None):
         return (Line(points=np.arange(start, end)), multi.points)
 
     def load_arc(svg_arc):
-        if not np.isclose(svg_arc.radius.real, svg_arc.radius.imag):
+        if not math.isclose(svg_arc.radius.real, svg_arc.radius.imag, rel_tol=1e-5):
             # an elliptical arc can only be held as lines: sample it
             # by angle and keep the exact start and end points
-            count = max(int(np.ceil(np.radians(abs(svg_arc.delta)) / res.seg_angle)), 4)
+            # a flat arc is a straight line which doesn't have an angle
+            angle = np.radians(abs(getattr(svg_arc, "delta", 0.0)))
+            count = max(int(np.ceil(angle / res.seg_angle)), 4)
             points = complex_to_float(
                 [
                     svg_arc.start,

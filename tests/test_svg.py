@@ -122,17 +122,17 @@ def test_trans():
     )
 
 
-@g.pytest.mark.parametrize(
-    "separator", [",", ", ", " , ", "\n", ",\n  ", "\t,\t", "\r\n,\r\n"]
-)
-def test_transform_comma_separators(separator):
+def test_transform_comma_separators():
     from trimesh.path.exchange.svg_io import transform_to_matrices as tf
 
     # transforms may be separated by commas as well as whitespace
     transforms = ["translate(10 20)", "scale(2)", "rotate(90)", "matrix(1 0 0 1 3 4)"]
     expected = tf(" ".join(transforms))
     assert len(expected) == len(transforms)
-    g.np.testing.assert_allclose(tf(separator.join(transforms)), expected)
+    for separator in (",", ", ", " , ", "\n", ",\n  ", "\t,\t", "\r\n,\r\n"):
+        g.np.testing.assert_allclose(tf(separator.join(transforms)), expected)
+        # a trailing separator isn't another transform
+        g.np.testing.assert_allclose(tf(separator.join([*transforms, ""])), expected)
 
 
 @g.pytest.mark.parametrize(
@@ -191,23 +191,29 @@ def test_load_rotation(on_group, transform, expected):
     assert (matches.sum(axis=1) == 1).all()
 
 
-@g.pytest.mark.parametrize(
-    "d, radii, area",
-    [
+def test_elliptical_arc():
+    for d, radii, area in (
         ("M 2 0 A 2 1 0 0 0 -2 0 Z", (2, 1), g.np.pi),
         ("M 2 0 A 2 1 0 0 1 -2 0 Z", (2, 1), g.np.pi),
         ("M 0 2 A 2 1 90 0 1 0 -2 Z", (1, 2), g.np.pi),
         ("M -2 0 A 2 1 0 0 1 2 0 A 2 1 0 0 1 -2 0 Z", (2, 1), 2 * g.np.pi),
-    ],
-)
-def test_elliptical_arc(d, radii, area):
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg"><path d="{d}"/></svg>'
-    path = g.trimesh.load_path(g.io_wrap(svg), file_type="svg")
-    # arcs of an ellipse centered at the origin: every point of
-    # the discrete curve has to be on that ellipse, not on a circle
-    (discrete,) = path.discrete
-    assert g.np.allclose(g.np.hypot(*(discrete / radii).T), 1.0)
-    assert g.np.isclose(path.area, area, rtol=1e-2)
+    ):
+        svg = f'<svg xmlns="http://www.w3.org/2000/svg"><path d="{d}"/></svg>'
+        path = g.trimesh.load_path(g.io_wrap(svg), file_type="svg")
+        # arcs of an ellipse centered at the origin: every point of
+        # the discrete curve has to be on that ellipse, not on a circle
+        (discrete,) = path.discrete
+        assert g.np.allclose(g.np.hypot(*(discrete / radii).T), 1.0)
+        assert g.np.isclose(path.area, area, rtol=1e-2)
+
+
+def test_flat_arc():
+    # a zero radius is a straight line and an arc to the same point is nothing
+    for d in ("M 0 0 A 5 0 0 0 1 10 0", "M 0 0 L 10 0 M 5 0 A 2 1 0 0 1 5 0"):
+        svg = f'<svg xmlns="http://www.w3.org/2000/svg"><path d="{d}"/></svg>'
+        path = g.trimesh.load_path(g.io_wrap(svg), file_type="svg")
+        assert g.np.allclose(path.extents, [10, 0])
+        assert g.np.isclose(path.length, 10.0)
 
 
 def test_nested_rotation():
