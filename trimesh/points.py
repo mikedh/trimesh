@@ -756,15 +756,15 @@ class PointCloud(Geometry3D):
         if len(other.colors) == len(self.colors) == 0:
             colors = None
         else:
-            # preserve colors
-            # if one point cloud has no color property use black
+            # Keep four RGBA columns even when the uncolored cloud is empty.
+            black = np.array([0, 0, 0, 255], dtype=np.uint8)
             other_colors = (
-                [[0, 0, 0, 255]] * len(other.vertices)
+                np.broadcast_to(black, (len(other.vertices), 4))
                 if len(other.colors) == 0
                 else other.colors
             )
             self_colors = (
-                [[0, 0, 0, 255]] * len(self.vertices)
+                np.broadcast_to(black, (len(self.vertices), 4))
                 if len(self.colors) == 0
                 else self.colors
             )
