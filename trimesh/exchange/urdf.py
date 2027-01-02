@@ -83,7 +83,10 @@ def export_urdf(mesh, directory, scale=1.0, color=None, **kwargs):
         # Inertial information
         inertial = et.SubElement(link, "inertial")
         et.SubElement(
-            inertial, "origin", xyz=" ".join(map(str, piece.center_mass)), rpy="0 0 0"
+            inertial,
+            "origin",
+            xyz=" ".join(map(str, piece.center_mass * scale)),
+            rpy="0 0 0",
         )
         et.SubElement(inertial, "mass", value=f"{piece.mass:.2E}")
         et.SubElement(
