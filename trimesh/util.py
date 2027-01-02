@@ -1909,7 +1909,13 @@ def bounds_tree(bounds: ArrayLike) -> Any:
     dimension = int(dimension / 2)
 
     properties = rtree.index.Property(dimension=dimension)
-    # stream load was verified working on import above
+    # `rtree >= 1.4` can bulk load arrays without a Python callback per item
+    # but 1.4.0 silently corrupts the indexes if `int` isn't 64 bit
+    if hasattr(rtree.index, "IndexArrayHandle") and np.dtype(int).itemsize == 8:
+        arrays = (np.arange(len(bounds)), bounds[:, :dimension], bounds[:, dimension:])
+        return rtree.index.Index(arrays, properties=properties)
+
+    # otherwise load from a stream
     return rtree.index.Index(
         zip(np.arange(len(bounds)), bounds, [None] * len(bounds)), properties=properties
     )
