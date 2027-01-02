@@ -636,6 +636,10 @@ def test_no_vertices():
     truth = scene.to_mesh()
     assert np.allclose(loaded.to_mesh().vertices, truth.vertices)
     assert np.array_equal(loaded.to_mesh().faces, truth.faces)
+    # the box should keep its colors and the cone should have the default
+    assert np.array_equal(
+        loaded.to_mesh().visual.vertex_colors, truth.visual.vertex_colors
+    )
 
     # faces with no vertices should load as empty rather than `len(None)`
     empty = trimesh.load_scene(
