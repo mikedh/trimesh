@@ -135,6 +135,11 @@ class VoxelGridTest(g.unittest.TestCase):
 
         assert len(voxel.shape) == 3
 
+        # it should be exactly the same region of the whole filled mesh
+        expected = mesh.voxelized(0.1).fill().points
+        expected = expected[(expected > -0.05).all(axis=1)]
+        assert g.np.allclose(voxel.points, expected)
+
         # try it when it definitely doesn't hit anything
         empty = creation.local_voxelize(
             mesh=mesh, point=[10, 10, 10], pitch=0.1, radius=5, fill=True
