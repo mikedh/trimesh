@@ -3,7 +3,7 @@ import numpy as np
 from ... import graph, grouping, util
 from ...constants import tol_path
 from ...typed import ArrayLike, NDArray
-from ..entities import Arc, Line
+from ..entities import Arc, Bezier, Line
 
 
 def dict_to_path(as_dict):
@@ -24,12 +24,12 @@ def dict_to_path(as_dict):
     # start kwargs with initial value
     result = as_dict.copy()
     # map of constructors
-    loaders = {"Arc": Arc, "Line": Line}
+    loaders = {"Arc": Arc, "Bezier": Bezier, "Line": Line}
     # pre- allocate entity array
     entities = [None] * len(as_dict["entities"])
     # run constructor for dict kwargs
     for entity_index, entity in enumerate(as_dict["entities"]):
-        if entity["type"] == "Line":
+        if entity["type"] != "Arc":
             entities[entity_index] = loaders[entity["type"]](points=entity["points"])
         else:
             entities[entity_index] = loaders[entity["type"]](
