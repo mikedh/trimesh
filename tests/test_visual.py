@@ -95,6 +95,14 @@ class VisualTest(g.unittest.TestCase):
         distances, _index = tree.query(check, k=1)
         assert distances.max() < 1e-8
 
+        # face colors should stay face colors and follow the faces exactly
+        m.visual.face_colors = random.integers(0, 255, size=(len(m.faces), 4))
+        check = m.submesh([face_index], repair=False)[0]
+        assert check.visual.kind == "face"
+        assert g.np.array_equal(
+            check.visual.face_colors, m.visual.face_colors[face_index]
+        )
+
     # def test_face_subset_vertex_color(self):
     #     import trimesh
     #     m = g.get_mesh('torus.STL')

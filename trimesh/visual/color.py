@@ -416,19 +416,15 @@ class ColorVisuals(Visuals):
         ----------
         visual: ColorVisuals object containing a subset of faces.
         """
-        kwargs = {}
-        if self.defined:
-            if self.face_colors is not None:
-                kwargs.update(face_colors=self.face_colors[face_index])
+        # only pass the colors which are stored rather than
+        # derived as setting one kind clears the other
+        if self.kind == "face":
+            return ColorVisuals(face_colors=self.face_colors[face_index])
+        elif self.kind == "vertex":
+            indices = np.unique(self.mesh.faces[face_index].flatten())
+            return ColorVisuals(vertex_colors=self.vertex_colors[indices])
 
-            if self.vertex_colors is not None:
-                indices = np.unique(self.mesh.faces[face_index].flatten())
-                vertex_colors = self.vertex_colors[indices]
-                kwargs.update(vertex_colors=vertex_colors)
-
-        result = ColorVisuals(**kwargs)
-
-        return result
+        return ColorVisuals()
 
     @property
     def main_color(self) -> NDArray[np.uint8]:
