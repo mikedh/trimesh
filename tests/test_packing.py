@@ -278,6 +278,25 @@ class PackingTest(g.unittest.TestCase):
                     moved = g.np.stack((center - half, center + half), axis=1)
                     assert abs(moved - bounds).max() < 1e-9 * scale
 
+        # a part which never fits shouldn't change anything about the others
+        extents = g.np.random.default_rng(0).uniform(0.1, 1.0, (60, 2))
+        for bad in (1e9, g.np.inf, g.np.nan):
+            bounds, packed = packing.rectangles(
+                g.np.vstack((extents, [bad, 1.0])), size=[20, 20], iterations=1
+            )
+            assert packed.tolist() == [True] * 60 + [False]
+            transforms = packing.roll_transform(bounds=bounds, extents=extents)
+            assert g.np.allclose(transforms[:, :2, 2], bounds.mean(axis=1))
+
+        # pieces which exactly fill a sheet should all fit
+        for count in range(1, 60):
+            extents = g.np.full((count, 2), [1.0 / count, 1.0])
+            for scale in (1.0, 777.7):
+                _, packed = packing.rectangles(
+                    extents * scale, size=[scale, scale], rotate=False, iterations=1
+                )
+                assert packed.all()
+
     def test_meshes(self, count=20):
         from trimesh.path import packing
 

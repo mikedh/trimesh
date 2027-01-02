@@ -28,7 +28,7 @@ class RectangleBin:
     http://www.blackpawn.com/texts/lightmaps/
     """
 
-    def __init__(self, bounds, tol_zero=None):
+    def __init__(self, bounds):
         """
         Create a rectangular bin.
 
@@ -36,9 +36,6 @@ class RectangleBin:
         ------------
         bounds : (2, dimension *) float
           Bounds array are `[mins, maxes]`
-        tol_zero : None or float
-          Differences smaller than this are considered zero,
-          children have to use the same value as their parent.
         """
         # this is a *binary* tree so regardless of the dimensionality
         # of the rectangles each node has exactly two children
@@ -47,11 +44,6 @@ class RectangleBin:
         self.occupied = False
         # assume bounds are a list
         self.bounds = np.array(bounds, dtype=np.float64)
-        if tol_zero is None:
-            # the rounding error of an extent grows with the coordinates
-            # so never use less than a few floating point increments
-            tol_zero = max(_TOL_ZERO, 8.0 * np.spacing(np.abs(self.bounds).max()))
-        self.tol_zero = tol_zero
 
     @property
     def extents(self):
@@ -99,7 +91,7 @@ class RectangleBin:
             # we are allowed to rotate the rectangle
             for roll in range(len(size)):
                 size_test = extents - _roll(size, roll)
-                fits = (size_test > -self.tol_zero).all()
+                fits = (size_test > -_TOL_ZERO).all()
                 if fits:
                     size = _roll(size, roll)
                     break
@@ -110,7 +102,7 @@ class RectangleBin:
             # compare the bin size to the insertion candidate size
             # manually compute extents here to avoid function call
             size_test = extents - size
-            if (size_test < -self.tol_zero).any():
+            if (size_test < -_TOL_ZERO).any():
                 return None
 
         # since the cell is big enough for the current rectangle, either it
@@ -121,7 +113,7 @@ class RectangleBin:
         # this means the inserted rectangle fits perfectly
         # since we already checked to see if it was negative
         # no abs is needed
-        if (size_test < self.tol_zero).all():
+        if (size_test < _TOL_ZERO).all():
             return bounds
 
         # pick the axis to split along
@@ -133,10 +125,7 @@ class RectangleBin:
         splits[1:3, axis] = bounds[0][axis] + size[axis]
 
         # assign two children
-        self.child[:] = (
-            RectangleBin(splits[:2], tol_zero=self.tol_zero),
-            RectangleBin(splits[2:], tol_zero=self.tol_zero),
-        )
+        self.child[:] = RectangleBin(splits[:2]), RectangleBin(splits[2:])
 
         # insert the requested item into the first child
         return self.child[0].insert(size, rotate=rotate)
@@ -209,6 +198,21 @@ def rectangles_single(
 
     extents = np.asanyarray(extents, dtype=np.float64)
     dimension = extents.shape[1]
+
+    # the largest coordinate which is possible
+    largest = extents.sum()
+    if size is not None:
+        # ignores any rectangle which is NaN
+        largest = np.fmin(largest, np.max(size))
+
+    # pack whole numbers, as adding and subtracting them has no rounding error
+    # as long as the unit is the float spacing at the largest coordinate
+    unit = np.spacing(largest)
+    extents = np.round(extents / unit)
+    if size is not None:
+        # every rectangle could have been rounded up so leave room for that
+        size = np.round(np.asanyarray(size) / unit) + len(extents)
+
     # the return arrays
     offset = np.zeros((len(extents), 2, dimension))
     consume = np.zeros(len(extents), dtype=bool)
@@ -290,10 +294,7 @@ def rectangles_single(
             # this node has children so it is occupied
             new_root.occupied = True
             # create a bin for both bounds
-            new_root.child = [
-                RectangleBin(bounds_ori, tol_zero=new_root.tol_zero),
-                RectangleBin(bounds_ins, tol_zero=new_root.tol_zero),
-            ]
+            new_root.child = [RectangleBin(bounds_ori), RectangleBin(bounds_ins)]
 
             # insert the original sheet into the new tree
             root_offset = new_root.child[0].insert(np.ptp(bounds, axis=0), rotate=rotate)
@@ -318,6 +319,9 @@ def rectangles_single(
             # we successfully inserted
             offset[index] = inserted
             consume[index] = True
+
+    # convert back from whole numbers
+    offset *= unit
 
     if tol.strict:
         # in tests make sure we've never returned overlapping bounds
@@ -767,17 +771,17 @@ def roll_transform(bounds: ArrayLike, extents: ArrayLike) -> NDArray[float64]:
         ),
     ]
 
-    # rectangular rotation involves rolling
-    rolls = [np.roll(extents, roll, axis=1) for roll in range(dimension)]
-    # how far is every rolled extent from the requested bounding box
-    error = np.array([np.ptp(passed - rolled, axis=1) for rolled in rolls])
-    # use the closest roll as the error scales with the coordinates
-    closest = error.min(axis=0) + _TOL_ZERO
+    # rounding error grows with the size of the coordinates
+    scale = max(1.0, np.abs(bounds).max())
 
-    for roll, rolled in enumerate(rolls):
+    # rectangular rotation involves rolling
+    for roll in range(extents.shape[1]):
         # find all the passed bounding boxes represented by
         # rolling the original extents by this amount
-        ok = error[roll] <= closest
+        rolled = np.roll(extents, roll, axis=1)
+        # check to see if the rolled original extents
+        # match the requested bounding box
+        ok = np.ptp((passed - rolled), axis=1) < _TOL_ZERO * scale
         if not ok.any():
             continue
 
@@ -794,7 +798,7 @@ def roll_transform(bounds: ArrayLike, extents: ArrayLike) -> NDArray[float64]:
             from ..creation import box
 
             assert all(
-                allclose(box(extents=e).apply_transform(m).bounds, b)
+                allclose(box(extents=e).apply_transform(m).bounds, b, 1e-8 * scale)
                 for b, e, m in zip(bounds, extents, result)
             )
         elif dimension == 2:
@@ -802,7 +806,11 @@ def roll_transform(bounds: ArrayLike, extents: ArrayLike) -> NDArray[float64]:
             from .creation import rectangle
 
             assert all(
-                allclose(rectangle(bounds=[-e / 2, e / 2]).apply_transform(m).bounds, b)
+                allclose(
+                    rectangle(bounds=[-e / 2, e / 2]).apply_transform(m).bounds,
+                    b,
+                    1e-8 * scale,
+                )
                 for b, e, m in zip(bounds, extents, result)
             )
         else:
