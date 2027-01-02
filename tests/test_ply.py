@@ -41,6 +41,36 @@ def test_uv_export_preserves_attributes(
         assert loaded.visual.kind is None
 
 
+def test_load_preserves_vertex_normals():
+    # regression for #2390: force="mesh" and load_mesh go through
+    # Scene.to_mesh and util.concatenate, which dropped loaded normals
+    mesh = g.trimesh.creation.icosphere()
+    normals = g.trimesh.util.unitize(mesh.vertices + [0.0, 0.0, 1.0])
+    mesh.vertex_normals = normals
+
+    with g.TemporaryDirectory() as d:
+        path = g.os.path.join(d, "normals.ply")
+        mesh.export(path)
+
+        default = g.trimesh.load(path)
+        forced = g.trimesh.load(path, force="mesh")
+        loaded = g.trimesh.load_mesh(path)
+        for result in (default, forced, loaded):
+            assert isinstance(result, g.trimesh.Trimesh)
+            assert result.vertices.shape == mesh.vertices.shape
+            assert g.np.allclose(result.vertex_normals, normals)
+
+        # a mesh without explicit normals roundtrips consistently too
+        plain = g.trimesh.creation.icosphere()
+        plain_path = g.os.path.join(d, "plain.ply")
+        plain.export(plain_path)
+        expected = g.trimesh.load(plain_path).vertex_normals
+        assert g.np.allclose(
+            g.trimesh.load(plain_path, force="mesh").vertex_normals, expected
+        )
+        assert g.np.allclose(g.trimesh.load_mesh(plain_path).vertex_normals, expected)
+
+
 class PlyTest(g.unittest.TestCase):
     def test_ply_dtype(self):
         # make sure all ply dtype strings are valid dtypes

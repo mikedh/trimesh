@@ -293,6 +293,54 @@ def test_concat_face_normals():
     assert "face_normals" in c._cache
 
 
+def test_concat_single_preserves_normals():
+    # regression for #2390: single-mesh concatenate dropped cached normals
+    mesh = g.trimesh.creation.icosphere()
+    normals = g.trimesh.util.unitize(mesh.vertices + [0.0, 0.0, 1.0])
+    mesh.vertex_normals = normals
+    face_normals = mesh.face_normals.copy()
+    assert "face_normals" in mesh._cache
+
+    result = g.trimesh.util.concatenate([mesh])
+    assert "vertex_normals" in result._cache
+    assert g.np.allclose(result.vertex_normals, normals)
+    assert g.np.allclose(result.face_normals, face_normals)
+    assert g.np.allclose(mesh.vertex_normals, normals)
+
+    # without explicit normals nothing should be cached or fabricated
+    plain = g.trimesh.creation.icosphere()
+    assert "vertex_normals" not in plain._cache
+    assert "face_normals" not in plain._cache
+    plain_copy = g.trimesh.util.concatenate([plain])
+    assert "vertex_normals" not in plain_copy._cache
+    assert "face_normals" not in plain_copy._cache
+
+    # empty geometry stays an empty mesh
+    assert g.trimesh.util.concatenate([g.trimesh.Trimesh()]).is_empty
+
+
+def test_concat_mixed_normals():
+    # mixed inputs with only some normals cached must stay safe
+    custom = g.trimesh.creation.icosphere()
+    normals = g.trimesh.util.unitize(custom.vertices + [0.0, 0.0, 1.0])
+    custom.vertex_normals = normals
+    plain = g.trimesh.creation.icosphere()
+    plain.apply_translation([2.0, 0.0, 0.0])
+
+    result = g.trimesh.util.concatenate([custom, plain])
+    assert result.vertex_normals.shape == result.vertices.shape
+    assert g.np.allclose(result.vertex_normals[: len(custom.vertices)], normals)
+
+    # an empty mesh mixed with a custom normal mesh keeps the normals
+    empty = g.trimesh.Trimesh()
+    result = g.trimesh.util.concatenate([custom, empty])
+    assert result.vertices.shape == custom.vertices.shape
+    assert g.np.allclose(result.vertex_normals, normals)
+
+    # no geometry at all returns an empty mesh
+    assert g.trimesh.util.concatenate([]).is_empty
+
+
 def test_unique_id():
     num_ids = 10000
 

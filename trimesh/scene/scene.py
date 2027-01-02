@@ -926,8 +926,12 @@ class Scene(Geometry3D):
         result = []
         for node_name in self.graph.nodes_geometry:
             transform, geometry_name = self.graph[node_name]
-            # get a copy of the geometry
-            current = self.geometry[geometry_name].copy()
+            # get a copy of the geometry, preserving cached normals
+            geometry = self.geometry[geometry_name]
+            try:
+                current = geometry.copy(include_cache=True)
+            except TypeError:
+                current = geometry.copy()
 
             # if the geometry is 2D see if we have to upgrade to 3D
             if hasattr(current, "to_3D"):

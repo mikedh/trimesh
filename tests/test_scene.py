@@ -486,6 +486,63 @@ def test_concatenate_mixed():
     assert isinstance(dump, g.trimesh.Trimesh)
 
 
+def test_to_mesh_preserves_vertex_normals():
+    # regression for #2390: Scene.dump dropped cached normals before
+    # applying node transforms, so Scene.to_mesh recomputed them
+    mesh = g.trimesh.creation.icosphere()
+    normals = g.trimesh.util.unitize(mesh.vertices + [0.0, 0.0, 1.0])
+    mesh.vertex_normals = normals
+    original_hash = mesh.__hash__()
+
+    # single mesh with identity transform
+    scene = g.trimesh.Scene(mesh)
+    result = scene.to_mesh()
+    assert g.np.allclose(result.vertex_normals, normals)
+
+    # rotated instance rotates normals
+    rotation = g.trimesh.transformations.rotation_matrix(g.np.pi / 3.0, [0.0, 1.0, 0.0])
+    scene = g.trimesh.Scene()
+    scene.add_geometry(mesh, node_name="rotated", transform=rotation)
+    result = scene.to_mesh()
+    expected_rotated = g.trimesh.util.unitize(
+        g.trimesh.transformations.transform_points(normals, rotation, translate=False)
+    )
+    assert g.np.allclose(result.vertex_normals, expected_rotated)
+
+    # non-uniform scaling follows apply_transform normal semantics
+    scale = g.np.eye(4)
+    scale[:3, :3] = g.np.diag([1.0, 2.0, 3.0])
+    scene = g.trimesh.Scene()
+    scene.add_geometry(mesh, node_name="scaled", transform=scale)
+    result = scene.to_mesh()
+    inverse_transpose = g.np.linalg.inv(scale[:3, :3]).T
+    expected_scaled = g.trimesh.util.unitize(normals @ inverse_transpose.T)
+    assert g.np.allclose(result.vertex_normals, expected_scaled)
+
+    # multiple instances combine transformed normals
+    scene = g.trimesh.Scene()
+    scene.add_geometry(mesh, node_name="a", transform=rotation)
+    scene.add_geometry(
+        mesh,
+        node_name="b",
+        transform=g.trimesh.transformations.translation_matrix([0.0, 3.0, 0.0]),
+    )
+    result = scene.to_mesh()
+    expected = g.np.vstack((expected_rotated, normals))
+    assert g.np.allclose(result.vertex_normals, expected)
+
+    # original geometry in the scene is untouched
+    assert mesh.__hash__() == original_hash
+    assert g.np.allclose(mesh.vertex_normals, normals)
+
+    # scene without explicit normals still returns computed normals
+    plain = g.trimesh.creation.icosphere()
+    assert "vertex_normals" not in plain._cache
+    result = g.trimesh.Scene(plain).to_mesh()
+    assert result.vertex_normals.shape == result.vertices.shape
+    assert g.np.allclose(result.vertex_normals, plain.vertex_normals)
+
+
 def test_append_scenes():
     scene_0 = g.trimesh.Scene(base_frame="not_world")
     scene_1 = g.trimesh.Scene(base_frame="not_world")
