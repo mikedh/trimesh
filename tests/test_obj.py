@@ -84,6 +84,14 @@ def test_obj_groups_split():
         assert len(scene.geometry) == truth
 
 
+def test_obj_zero_index():
+    # OBJ indexes start at one, check a plain face and then mixed with a quad
+    for faces in ("f 0 1 2", "f 1 2 3\nf 0 1 2 3"):
+        text = f"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n{faces}"
+        with g.pytest.raises(ValueError, match="index of zero"):
+            g.trimesh.load_mesh(g.io_wrap(text), file_type="obj")
+
+
 def test_obj_negative_indices():
     # a wavefront file with negative indices
     mesh = g.get_mesh("negative_indices.obj", merge_tex=True, merge_norm=True)

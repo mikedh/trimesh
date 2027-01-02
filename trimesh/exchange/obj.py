@@ -164,6 +164,10 @@ def load_obj(
             array = np.fromstring(
                 " ".join(face_lines).replace("/", " "), sep=" ", dtype=np.int64
             )
+            if (array == 0).any():
+                if tol.strict:
+                    raise ValueError("OBJ has an index of zero")
+                log.warning("OBJ has an index of zero, faces may be wrong")
             # also wavefront is 1-indexed (vs 0-indexed) so offset
             # only applies to positive indices
             array[array > 0] -= 1
@@ -546,6 +550,10 @@ def _parse_faces_fallback(lines):
     # shape into triangles and switch to 0-indexed
     # 0-indexing only applies to positive indices
     faces = np.array(v, dtype=np.int64).reshape((-1, 3))
+    if 0 in v or 0 in vt or 0 in vn:
+        if tol.strict:
+            raise ValueError("OBJ has an index of zero")
+        log.warning("OBJ has an index of zero, faces may be wrong")
     faces[faces > 0] -= 1
     faces_tex, normals = None, None
     if len(vt) == len(v):
@@ -629,16 +637,15 @@ def _parse_vertices(text):
             # we don't have a nice (n, d) array so fall back to a slow loop
             # this is where mixed "some of the values but not all have vertex colors"
             # problem is handled.
-            lines = []
-            [[lines.append(v.strip().split()) for v in str.splitlines(i)] for i in value]
-            if k == "v" and max(len(L) for L in lines) >= 6:
-                # use the default color for vertices which don't have one
-                pad = to_float(DEFAULT_COLOR[:3]).tolist()
-                lines = [L + pad if len(L) == 3 else L for L in lines]
-            # we need to make a 2D array so clip it to the shortest array
-            count = min(len(L) for L in lines)
-            # make a numpy array out of the cleaned up line data
-            result[k] = np.array([L[:count] for L in lines], dtype=np.float64)
+            lines = [line.split() for row in value for line in row.splitlines()]
+            widths = set(map(len, lines))
+            if k == "v" and {3} < widths <= {3, 6, 7}:
+                # vertices without a color get the default one
+                color = to_float(DEFAULT_COLOR[:3]).astype(str).tolist()
+                lines = [(line + color)[:6] for line in lines]
+            # we need to make a 2D array so clip it to the shortest row
+            count = min(map(len, lines))
+            result[k] = np.array([line[:count] for line in lines], dtype=np.float64)
 
     # vertices
     v = result["v"]
