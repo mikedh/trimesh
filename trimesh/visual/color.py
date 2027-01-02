@@ -729,8 +729,10 @@ def hsv_to_rgba(hsv: ArrayLike, dtype: DTypeLike = np.uint8) -> NDArray:
 
     # stack values we need so we can access them with the lookup table
     stacked = np.column_stack((C, X, np.zeros_like(X)))
+    # hue is circular so a value of exactly 1.0 wraps back to the first sector
+    sector = Hi.astype(np.int64) % 6
     # get the indexes per-row and then increment them so we can use them on the stack
-    indexes = _HSV_LOOKUP[Hi.astype(np.int64)] + (np.arange(len(H)) * 3).reshape((-1, 1))
+    indexes = _HSV_LOOKUP[sector] + (np.arange(len(H)) * 3).reshape((-1, 1))
 
     # get the intermediate value, described by wikipedia as
     # the point along the bottom three faces of the RGB cube
