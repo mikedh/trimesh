@@ -51,10 +51,6 @@ XRECORD_MAX_LINE = 200
 # the maximum index of XRECORDS
 XRECORD_MAX_INDEX = 368
 
-# entity types loaded as nothing without a warning: markers, annotation
-# drawn from anonymous blocks, paper space, and section bookkeeping
-DXF_SKIPPED = {"DIMENSION", "ENDBLK", "POINT", "VIEWPORT"}
-
 
 def load_dxf(file_obj, **kwargs):
     """
@@ -148,7 +144,9 @@ def load_dxf(file_obj, **kwargs):
         section = blob[block_start[0] : endsec[np.searchsorted(endsec, block_start[0])]]
         inflection = np.nonzero((section == ["0", "BLOCK"]).all(axis=1))[0]
         for block in np.array_split(section, inflection)[1:]:
-            blocks[block[block[:, 0] == "2"][0, 1]] = {"blob": block}
+            # a block without a name can't be inserted
+            for name in block[block[:, 0] == "2", 1][:1]:
+                blocks[name] = {"blob": block}
 
     # actually load referenced entities
     vertices, entities = convert_entities(blob[entity_start:entity_end], blocks=blocks)
@@ -572,7 +570,7 @@ def convert_entities(blob, blocks=None):
                 log.warning(f"failed to load DXF {entity_type}", exc_info=True)
                 del vertices[start:]
                 del entities[count:]
-        elif entity_type not in DXF_SKIPPED:
+        else:
             unsupported[entity_type] += 1
         # these are in the OCS: an extrusion with negative Z mirrors X
         if entity_type in ("ARC", "CIRCLE", "INSERT", "LWPOLYLINE", "TEXT") and any(
@@ -580,7 +578,7 @@ def convert_entities(blob, blocks=None):
         ):
             vertices[start:] = np.reshape(vertices[start:], (-1, 2)) * [-1, 1]
     if len(unsupported) > 0:
-        log.warning(
+        log.debug(
             "skipping DXF entities: {}".format(
                 ", ".join(f"{k}: {v}" for k, v in unsupported.items())
             )
