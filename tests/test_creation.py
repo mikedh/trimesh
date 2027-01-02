@@ -239,6 +239,20 @@ def test_simple_watertight():
         assert mesh.is_volume
 
 
+def test_revolve_small():
+    # the size of a revolved shape shouldn't change its topology
+    # i.e. millimeter shapes modeled in meters
+    c = g.trimesh.creation
+    for scale in (1e-2, 1e-3, 1e-4, 1e-5):
+        for full, small in (
+            (c.capsule(height=2, radius=1), c.capsule(height=2 * scale, radius=scale)),
+            (c.cylinder(radius=1, height=2), c.cylinder(radius=scale, height=2 * scale)),
+            (c.uv_sphere(radius=1), c.uv_sphere(radius=scale)),
+        ):
+            assert small.is_volume
+            assert g.np.array_equal(small.faces, full.faces)
+
+
 def test_annulus():
     """
     Basic tests of annular cylinder creation
