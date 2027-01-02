@@ -67,7 +67,8 @@ def export_urdf(mesh, directory, scale=1.0, color=None, **kwargs):
         export_mesh(piece, piece_filepath)
 
         # Set the mass properties of the piece
-        piece.center_mass = mesh.center_mass
+        if piece.volume == 0.0:
+            piece.center_mass = np.zeros(3)
         piece.density = effective_density * mesh.density
 
         link_name = f"link_{piece_name}"
@@ -79,7 +80,9 @@ def export_urdf(mesh, directory, scale=1.0, color=None, **kwargs):
 
         # Inertial information
         inertial = et.SubElement(link, "inertial")
-        et.SubElement(inertial, "origin", xyz="0 0 0", rpy="0 0 0")
+        et.SubElement(
+            inertial, "origin", xyz=" ".join(map(str, piece.center_mass)), rpy="0 0 0"
+        )
         et.SubElement(inertial, "mass", value=f"{piece.mass:.2E}")
         et.SubElement(
             inertial,
