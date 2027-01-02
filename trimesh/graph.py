@@ -669,8 +669,8 @@ def traversals(edges, mode="bfs"):
     # make sure edges are sorted so we can query
     # an ordered pair later
     edges.sort(axis=1)
-    # coo_matrix for csgraph routines
-    graph = edges_to_coo(edges)
+    # Prepare SciPy's float64 CSR once instead of converting per component.
+    graph = edges_to_coo(edges).tocsr().astype(np.float64)
 
     # get unique nodes AND leaf node info from bincount
     bincount = np.bincount(edges.ravel())
