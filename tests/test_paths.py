@@ -76,6 +76,12 @@ def test_discrete():
         assert isinstance(to_dict, dict)
         assert isinstance(export_dict, dict)
         assert len(to_dict) == len(export_dict)
+        if {e["type"] for e in to_dict["entities"]} <= {"Arc", "Bezier", "Line"}:
+            # the exported dict should load as the same path, also in a scene
+            loaded = g.trimesh.load_path(to_dict)
+            assert g.np.allclose([loaded.area, loaded.length], [d.area, d.length])
+            scene = g.trimesh.load_scene(d.scene().export(file_type="dict"))
+            assert g.np.allclose(scene.bounds, d.scene().bounds)
 
         export_svg = d.export(file_type="svg")  # NOQA
         simple = d.simplify()  # NOQA
