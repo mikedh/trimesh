@@ -363,6 +363,16 @@ def test_polygons_full_none():
     assert g.np.isclose(full[1].area, square.area)
 
 
+def test_polygons_full_keyhole():
+    # a 10x10 square with a 4x4 hole drawn as a single loop, plus an ordinary 1x1 hole
+    d = "M0 5V0H10V10H0V5H3V7H7V3H3V5Z M1 8H2V9H1Z"
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg"><path d="{d}"/></svg>'
+    path = g.trimesh.load_path(g.trimesh.util.wrap_as_stream(svg), file_type="svg")
+    assert len(path.polygons_full) == 1
+    # used to drop the keyhole and return 99
+    assert g.np.isclose(path.area, 100 - 16 - 1)
+
+
 if __name__ == "__main__":
     g.trimesh.util.attach_to_log()
     test_polygon_sample()
