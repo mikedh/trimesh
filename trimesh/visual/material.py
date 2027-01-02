@@ -963,7 +963,8 @@ def pack(
             if img is None:
                 resized.append(None)
             else:
-                img = img.resize(size)
+                # a thin image can round down to zero pixels
+                img = img.resize(tuple(np.maximum(size, 1)))
                 resized.append(img)
         return resized
 
@@ -1047,7 +1048,7 @@ def pack(
             normals = resize_images(normals, unpadded_sizes)
             occlusion = resize_images(occlusion, unpadded_sizes)
         else:
-            # for non-pbr materials, just use the original image size
+            # for non-pbr materials, there is only one image to reduce
             unpadded_sizes = []
             for img in images:
                 tex_size = np.array(img.size)
@@ -1055,6 +1056,7 @@ def pack(
                     scale = tex_size.max() / max_tex_size_individual
                     tex_size = np.round(tex_size / scale).astype(np.int64)
                 unpadded_sizes.append(tex_size)
+            images = resize_images(images, unpadded_sizes)
 
         # pack the multiple images into a single large image
         final, offsets = pack_images(images)
