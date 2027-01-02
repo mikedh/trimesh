@@ -1669,20 +1669,8 @@ def submesh(
     vertices = []
     normals = []
     visuals = []
-    attributes = []
-
-    # only arrays with a value for every face or vertex can be sliced
-    face_attributes, vertex_attributes = (
-        {
-            k: v
-            for k, v in source.items()
-            if isinstance(v, np.ndarray) and v.shape[:1] == (count,)
-        }
-        for source, count in (
-            (mesh.face_attributes, len(original_faces)),
-            (mesh.vertex_attributes, len(original_vertices)),
-        )
-    )
+    # the rows of the original mesh in each submesh
+    face_rows, vertex_rows = [], []
 
     # for reindexing faces
     mask = np.arange(len(original_vertices))
@@ -1703,6 +1691,7 @@ def submesh(
         elif min_faces is not None and len(index) < min_faces:
             continue
 
+        face_rows.append(index)
         current = original_faces[index]
         unique = np.unique(current.reshape(-1))
 
@@ -1713,12 +1702,7 @@ def submesh(
         vertices.append(original_vertices[unique])
 
         visuals.append(mesh.visual.face_subset(index, copy_material=copy_material))
-        attributes.append(
-            {
-                "face_attributes": {k: v[index] for k, v in face_attributes.items()},
-                "vertex_attributes": {k: v[unique] for k, v in vertex_attributes.items()},
-            }
-        )
+        vertex_rows.append(unique)
 
     if len(vertices) == 0:
         return []
@@ -1726,6 +1710,26 @@ def submesh(
     # we use type(mesh) rather than importing Trimesh from base
     # to avoid a circular import
     trimesh_type = type_named(mesh, "Trimesh")
+
+    # slice every attribute which has a value for each face or vertex
+    attributes = [{"face_attributes": {}, "vertex_attributes": {}} for _ in vertices]
+    for kind, rows, count in (
+        ("face_attributes", face_rows, len(original_faces)),
+        ("vertex_attributes", vertex_rows, len(original_vertices)),
+    ):
+        for key, value in getattr(mesh, kind).items():
+            try:
+                if len(value) != count:
+                    continue
+                value = np.asanyarray(value)
+                parts = [value[r] for r in rows]
+                if append:
+                    parts = [np.concatenate(parts)]
+            except Exception as E:
+                log.warning(f"submesh dropped `{kind}[{key!r}]`: {E}")
+                continue
+            for result, part in zip(attributes, parts):
+                result[kind][key] = part
 
     if append:
         visual = None
@@ -1741,14 +1745,7 @@ def submesh(
             faces=faces,
             face_normals=np.vstack(normals),
             visual=visual,
-            face_attributes={
-                k: np.concatenate([a["face_attributes"][k] for a in attributes])
-                for k in face_attributes
-            },
-            vertex_attributes={
-                k: np.concatenate([a["vertex_attributes"][k] for a in attributes])
-                for k in vertex_attributes
-            },
+            **attributes[0],
             metadata=deepcopy(mesh.metadata),
             process=False,
         )
