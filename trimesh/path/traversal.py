@@ -444,6 +444,7 @@ def split(path):
     discrete = path.discrete
     polygons_closed = path.polygons_closed
     enclosure_directed = path.enclosure_directed
+    vertices = path.vertices.view(np.ndarray)
 
     for root_index, root in enumerate(path.root):
         # get a list of the root curve's children
@@ -468,27 +469,31 @@ def split(path):
         # we made the root path the last index of connected
         new_root = np.array([len(new_paths) - 1])
 
-        # prevents the copying from nuking our cache
-        with path._cache:
-            # create the Path2D
-            split.append(
-                Path2D(
-                    entities=copy.deepcopy(path.entities[new_entities]),
-                    vertices=copy.deepcopy(path.vertices),
-                    metadata=metadata,
-                )
-            )
+        # keep only the vertices used by this body
+        entities = copy.deepcopy(path.entities[new_entities])
+        referenced, inverse = np.unique(
+            np.concatenate([e.points for e in entities]), return_inverse=True
+        )
+        # replace the entity references with the new vertex indexes
+        offsets = np.cumsum([len(e.points) for e in entities])[:-1]
+        for entity, points in zip(entities, np.split(inverse, offsets)):
+            entity.points = points
 
-            # add back expensive things to the cache
-            split[-1]._cache.update(
-                {
-                    "paths": new_paths,
-                    "polygons_closed": polygons_closed[connected],
-                    "discrete": [discrete[c] for c in connected],
-                    "root": new_root,
-                }
-            )
-            # set the cache ID
-            split[-1]._cache.id_set()
+        # create the Path2D
+        split.append(
+            Path2D(entities=entities, vertices=vertices[referenced], metadata=metadata)
+        )
+
+        # add back expensive things to the cache
+        split[-1]._cache.update(
+            {
+                "paths": new_paths,
+                "polygons_closed": polygons_closed[connected],
+                "discrete": [discrete[c] for c in connected],
+                "root": new_root,
+            }
+        )
+        # set the cache ID
+        split[-1]._cache.id_set()
 
     return np.array(split)
