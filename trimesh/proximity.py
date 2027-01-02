@@ -163,6 +163,8 @@ def closest_point(mesh, points):
     points = np.asanyarray(points, dtype=np.float64)
     if not util.is_shape(points, (-1, 3)):
         raise ValueError("points must be (n,3)!")
+    if len(points) == 0:
+        return np.zeros((0, 3)), np.zeros(0), np.zeros(0, dtype=np.int64)
 
     # do a tree- based query for faces near each point
     candidates = nearby_faces(mesh, points)

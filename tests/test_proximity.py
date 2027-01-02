@@ -226,6 +226,12 @@ class NearestTest(g.unittest.TestCase):
         )
         assert len(candidates) == 0
 
+        # and so should every query built on top of it
+        query = mesh.nearest
+        points = g.np.zeros((0, 3))
+        assert [i.shape for i in query.on_surface(points)] == [(0, 3), (0,), (0,)]
+        assert query.signed_distance(points).shape == (0,)
+
     def test_returns_correct_point_in_ambiguous_cases(self):
         mesh = g.trimesh.Trimesh(
             vertices=[
