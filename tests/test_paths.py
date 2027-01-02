@@ -358,6 +358,8 @@ def test_split():
             assert len(s.root) == 1
             assert len(s.path_valid) == len(s.paths)
             assert len(s.paths) == len(s.discrete)
+            # should only have the vertices the body uses
+            assert set(s.referenced_vertices) == set(range(len(s.vertices)))
             assert s.path_valid.sum() == len(s.polygons_closed)
             g.check_path2D(s)
 
