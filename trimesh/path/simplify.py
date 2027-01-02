@@ -157,7 +157,7 @@ def merge_colinear(points, scale):
     points : (n, dimension) float
       Points in space
     scale : float
-      Scale of drawing for precision
+      Unused, kept for compatibility
 
     Returns
     ----------
@@ -207,7 +207,7 @@ def merge_colinear(points, scale):
 
     mask = np.ones(len(points), dtype=bool)
     # since we took diff, we need to offset by one
-    mask[1:-1][projection_ratio < 1e-4 * scale] = False
+    mask[1:-1][projection_ratio < 1e-4] = False
 
     merged = points[mask]
     return merged
