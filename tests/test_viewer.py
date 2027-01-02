@@ -35,6 +35,8 @@ class ViewerTest(g.unittest.TestCase):
         png = scene.save_image(resolution=[1920, 1080], window_conf=window_conf)
 
         assert len(png) > 0
+        # camera rays should match the square pixels which were drawn
+        assert g.np.isclose(*scene.camera.focal)
 
     def test_methods(self):
         if not g.include_rendering:
