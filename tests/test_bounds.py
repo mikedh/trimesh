@@ -243,6 +243,25 @@ class BoundsTest(g.unittest.TestCase):
                 mesh.bounding_cylinder.volume, copied.bounding_cylinder.volume, rtol=0.05
             )
 
+    def test_cylinder_rotated(self):
+        # rotating a mesh can't change the size of its bounding cylinder
+        for name in ["1002_tray_bottom.STL", "ADIS16480.STL", "angle_block.STL"]:
+            mesh = g.get_mesh(name)
+            volume = mesh.bounding_cylinder.volume
+            for T in g.random_transforms(10):
+                moved = mesh.copy()
+                moved.apply_transform(T)
+                c = moved.bounding_cylinder.primitive
+                assert g.np.isclose(g.np.pi * c.radius**2 * c.height, volume, rtol=0.01)
+
+                # and it should still contain every vertex
+                local = g.trimesh.transform_points(
+                    moved.vertices, g.np.linalg.inv(c.transform)
+                )
+                radii = g.np.linalg.norm(local[:, :2], axis=1)
+                assert radii.max() < c.radius * (1 + 1e-6)
+                assert abs(local[:, 2]).max() < c.height * (0.5 + 1e-6)
+
     def test_random_cylinder(self):
         """
         Check exact cylinders with the bounding cylinder function.
