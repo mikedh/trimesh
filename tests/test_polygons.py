@@ -283,6 +283,22 @@ def test_second_moment_winding():
     assert g.np.allclose(second_moments(polygon), truth)
 
 
+def test_second_moment_transform():
+    # the transform should move any polygon to its principal axis frame
+    from trimesh.path.polygons import second_moments, transform_polygon
+
+    shell = g.np.array([[0, 0], [4, 0], [4, 1], [1, 1], [1, 3], [0, 3]])
+    for scale in 10.0 ** g.np.arange(-4, 5):
+        polygon = g.Polygon((shell + [3, 5]) * scale)
+        _, principal, _, transform = second_moments(polygon, return_centered=True)
+        moved = transform_polygon(polygon, transform)
+        # moments about the origin are only the principal moments if the
+        # centroid is at the origin and the axes are aligned
+        Ixx, Iyy, Ixy = second_moments(moved)
+        check = [max(Ixx, Iyy), min(Ixx, Iyy), Ixy]
+        assert g.np.allclose(check, [*principal, 0.0], atol=1e-8 * principal[0])
+
+
 def test_native_centroid():
     # check our native implementation of the shoelace algorithm
     # against the results from shapely which we use for native
