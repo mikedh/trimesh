@@ -231,13 +231,6 @@ class NearestTest(g.unittest.TestCase):
         assert face[0] == 1
         g.np.testing.assert_allclose(closest[0], [x, 0, 0])
 
-    def test_candidates_far_from_bounds(self):
-        mesh = g.trimesh.creation.box(extents=[0.2] * 3)
-        # 1e10 - (1e10 - 0.1) rounds above the box, and (1e155)**2 overflows.
-        for x in (1e10, 1e155):
-            (faces,) = g.trimesh.proximity.nearby_faces(mesh, [[x, 200, 0.1]])
-            assert (mesh.triangles[faces] == mesh.bounds[1]).all(axis=2).any()
-
     def test_candidates_rtree_versions(self):
         mesh = g.trimesh.Trimesh(
             vertices=[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],

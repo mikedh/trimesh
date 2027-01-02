@@ -33,10 +33,6 @@ def nearby_faces(mesh, points: ArrayLike):
     The closest point on the mesh to the queried point is guaranteed to be
     on one of the faces listed.
 
-    The nearest vertex bounds the distance to the surface. For points
-    outside the mesh's bounding box, the gap to the box along each axis
-    reduces the search radius along the other two.
-
     Parameters
     ----------
     mesh : trimesh.Trimesh
@@ -69,20 +65,14 @@ def nearby_faces(mesh, points: ArrayLike):
     candidates, total = [], 0
     for start in range(0, len(points), chunk):
         query = points[start : start + chunk]
-        distance, vertex = kdtree.query(query)
-        distance = distance[:, None]
-        projected = query.clip(kdtree.mins, kdtree.maxes)
-        gap = projected - query
-        # The KD-tree returns a sentinel index if the distance overflows.
-        if gap.any() and (vertex < kdtree.n).all():
-            # Expand distance**2 - dot(gap, gap) to avoid cancellation far from the mesh.
-            offset = kdtree.data[vertex] - projected
-            slack = diagonal_dot(offset, offset + 2 * gap)
-            # closest_point compares squared distances within tol.merge.
-            radius = np.sqrt(gap**2 + slack[:, None] + tol.merge)
-            distance = np.minimum(distance, radius)
-        # Round outwards even when the spacing exceeds tol.merge.
-        distance = np.nextafter(distance + tol.merge, np.inf)
+        distance = kdtree.query(query)[0].reshape((-1, 1))
+        # the surface is inside the bounds, so distance spent reaching
+        # them on one axis can't also be spent on the other two
+        gap = (query - query.clip(kdtree.mins, kdtree.maxes)) ** 2
+        # pad for rounding, and so faces which nearly tie are included
+        padded = distance**2 * (1.0 + tol.zero) + tol.merge
+        radius = np.sqrt(padded - gap.sum(axis=1, keepdims=True) + gap)
+        distance = np.fmin(distance + tol.merge, radius)
         try:
             # use the batch API added in 1.4.0 and fixed to actually work in 1.4.1
             ids, counts = rtree.intersection_v(query - distance, query + distance)
