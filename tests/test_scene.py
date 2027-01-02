@@ -202,6 +202,16 @@ def test_scaling_3D():
 
     assert g.np.allclose(scaled.extents / extents, factor)
 
+    # a child translation is relative to its rotated parent
+    scene = g.trimesh.Scene()
+    rotate = g.trimesh.transformations.rotation_matrix(1.0, [1, 2, 3])
+    scene.graph.update("a", matrix=rotate)
+    offset = g.trimesh.transformations.translation_matrix([1, 2, 3])
+    scene.add_geometry(g.trimesh.creation.box(), parent_node_name="a", transform=offset)
+    factor = [0.2, 1.3, 3.3]
+    expected = scene.to_mesh().apply_scale(factor).bounds
+    assert g.np.allclose(scene.scaled(factor).bounds, expected)
+
 
 def test_mixed_units():
     # create two boxes in a scene
