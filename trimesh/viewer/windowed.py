@@ -655,9 +655,10 @@ class SceneViewer(pyglet.window.Window):
         width, height = self._update_perspective(width, height)
         camera = self.scene.camera
         camera.resolution = (width, height)
-        # the window is drawn with square pixels from the vertical FOV
-        half = np.tan(np.radians(camera.fov[1] / 2.0)) * np.array([width / height, 1.0])
-        camera.fov = np.degrees(np.arctan(half)) * 2.0
+        if camera._focal_computed:
+            # the window is drawn with square pixels from the vertical FOV
+            half = np.tan(np.radians(camera.fov[1] / 2.0))
+            camera.fov = 2.0 * np.degrees(np.arctan([half * width / height, half]))
         self.view["ball"].resize(self.scene.camera.resolution)
         self.scene.camera_transform = self.view["ball"].pose
 
