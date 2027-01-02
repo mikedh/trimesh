@@ -753,25 +753,16 @@ class PointCloud(Geometry3D):
         return query_from_points(self.vertices, input_points, self.kdtree, **kwargs)
 
     def __add__(self, other):
-        if len(other.colors) == len(self.colors) == 0:
-            colors = None
-        else:
-            # Keep four RGBA columns even when the uncolored cloud is empty.
-            black = np.array([0, 0, 0, 255], dtype=np.uint8)
-            other_colors = (
-                np.broadcast_to(black, (len(other.vertices), 4))
-                if len(other.colors) == 0
-                else other.colors
-            )
-            self_colors = (
-                np.broadcast_to(black, (len(self.vertices), 4))
-                if len(self.colors) == 0
-                else self.colors
-            )
-            colors = np.vstack((self_colors, other_colors))
-        return PointCloud(
-            vertices=np.vstack((self.vertices, other.vertices)), colors=colors
-        )
+        vertices = np.vstack((self.vertices, other.vertices))
+        colors = None
+        if len(self.colors) > 0 or len(other.colors) > 0:
+            # points without a color are black
+            colors = np.tile(np.array([0, 0, 0, 255], dtype=np.uint8), (len(vertices), 1))
+            if len(self.colors) > 0:
+                colors[: len(self.vertices)] = self.colors
+            if len(other.colors) > 0:
+                colors[len(self.vertices) :] = other.colors
+        return PointCloud(vertices=vertices, colors=colors)
 
     def estimate_normals(self, cluster_size=30) -> NDArray2D[np.float64]:
         """
