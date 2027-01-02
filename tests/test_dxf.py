@@ -163,6 +163,8 @@ class DXFTest(g.unittest.TestCase):
         assert len(spans) == 6
         # all arcs should be 180 degree slot end caps
         assert g.np.allclose(spans, g.np.pi)
+        # 36 circles and 3 slots of two arcs and two lines are on one layer
+        assert p.layers.count("HOLES") == 48
 
     def test_text(self):
         # load file with a single text entity
@@ -295,6 +297,7 @@ class DXFTest(g.unittest.TestCase):
         # the bulge has to be mirrored along with the points it connects
         for polyline in [bulge, poly]:
             assert g.np.allclose(v[polyline.points], [[10, 0], [5, 5], [0, 0]])
+            assert polyline.layer == "0"
 
     def test_extrusion_file(self):
         # from GDAL's autotest: the same shapes in each quadrant,

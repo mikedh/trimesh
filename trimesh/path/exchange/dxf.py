@@ -291,7 +291,11 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
             bulge_idx = np.searchsorted(vid, bid)
             # convert stupid bulge to Line/Arc entities
             v, e = bulge_to_arcs(
-                lines=lines, bulge=bulge, bulge_idx=bulge_idx, is_closed=is_closed
+                lines=lines,
+                bulge=bulge,
+                bulge_idx=bulge_idx,
+                is_closed=is_closed,
+                metadata=polyinfo,
             )
             for i in e:
                 # offset added entities by current vertices length
@@ -520,7 +524,11 @@ def convert_entities(blob, blob_raw=None, blocks=None, return_name=False):
             )
             # convert bulge to new entities
             cv, ce = bulge_to_arcs(
-                lines=lines, bulge=bulge, bulge_idx=bulge_idx, is_closed=is_closed
+                lines=lines,
+                bulge=bulge,
+                bulge_idx=bulge_idx,
+                is_closed=is_closed,
+                metadata=info(polyline[0]),
             )
             for i in ce:
                 # offset entities by existing vertices
