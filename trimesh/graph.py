@@ -916,12 +916,16 @@ def graph_to_svg(graph):
     svg: string, pictoral layout in SVG format
     """
 
+    import os
     import subprocess
     import tempfile
 
-    with tempfile.NamedTemporaryFile() as dot_file:
-        nx.drawing.nx_agraph.write_dot(graph, dot_file.name)
-        svg = subprocess.check_output(["dot", dot_file.name, "-Tsvg"])
+    # use a temporary directory rather than an open NamedTemporaryFile, as on
+    # Windows an open temporary file can't be opened again by name
+    with tempfile.TemporaryDirectory() as directory:
+        dot_path = os.path.join(directory, "graph.dot")
+        nx.drawing.nx_agraph.write_dot(graph, dot_path)
+        svg = subprocess.check_output(["dot", dot_path, "-Tsvg"])
     return svg
 
 
