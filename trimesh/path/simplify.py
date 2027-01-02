@@ -166,7 +166,6 @@ def merge_colinear(points, scale):
       points merged, where (j < n)
     """
     points = np.asanyarray(points, dtype=np.float64)
-    scale = float(scale)
 
     if len(points.shape) != 2 or points.shape[1] != 2:
         raise ValueError("only for 2D points!")

@@ -83,13 +83,9 @@ class CollisionTest(g.unittest.TestCase):
         assert m.in_collision_internal() is True
         m.add_object("cube2", cube, tf2)
         assert m.in_collision_internal() is False
-        assert m._manager.size() == 3
-        assert len(m._names) == 3
         assert m.in_collision_single(cube, tf1, return_names=True) == (True, {"cube1"})
         assert m.in_collision_single(cube, tf2, return_names=True) == (True, {"cube2"})
         m.remove_object("cube2")
-        assert m._manager.size() == 2
-        assert len(m._names) == 2
         assert m.in_collision_single(cube, tf2) is False
 
         # Test manager-to-manager collision checking

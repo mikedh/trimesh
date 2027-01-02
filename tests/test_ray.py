@@ -25,7 +25,7 @@ def test_rays():
 
 
 def test_ray_direction_scale():
-    ray = g.trimesh.ray.ray_triangle.RayMeshIntersector(g.trimesh.creation.box())
+    ray = g.trimesh.creation.box().ray
     origins = g.np.tile([0.1, 0.2, -0.501], (3, 1))
     directions = g.np.array([[0, 0, 1e-6], [0, 0, 1], [0, 0, 1000]])
     locations, rays, _ = ray.intersects_location(origins, directions, multiple_hits=False)

@@ -234,9 +234,7 @@ class CollisionManager:
 
         # Add collision object to set
         if name in self._objs:
-            old = self._objs[name]
-            self._manager.unregisterObject(old["obj"])
-            self._names.pop(id(old["geom"]), None)
+            self.remove_object(name)
         self._objs[name] = {"obj": o, "geom": geom}
         # store the name of the geometry
         self._names[id(geom)] = name
