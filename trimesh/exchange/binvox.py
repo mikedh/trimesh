@@ -307,6 +307,9 @@ def export_binvox(voxel, axis_order="xzy"):
     scale = voxel.scale
     (neg_scale,) = np.where(scale < 0)
     encoding = voxel.encoding.flip(neg_scale)
+    if neg_scale.size:
+        # Index zero on a flipped axis was the last voxel on that axis.
+        translate = translate + np.minimum(voxel.scale, 0) * (np.array(voxel.shape) - 1)
     scale = np.abs(scale)
     if not util.allclose(scale[0], scale[1:], 1e-6 * scale[0] + 1e-8):
         raise ValueError("Can only export binvox with uniform scale")
