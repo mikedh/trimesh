@@ -184,21 +184,17 @@ class Trimesh(Geometry3D):
         # (n, 3) float array of vertices
         self.vertices = vertices
 
-        # Match the two blocks of triangles stacked by triangulate_quads.
-        if face_colors is not None and faces is not None:
-            faces = np.asanyarray(faces, dtype=int64)
-            if faces.shape[1:] == (4,):
-                try:
-                    colors = np.asanyarray(face_colors)
-                except ValueError:
-                    # Leave ragged input for ColorVisuals to handle.
-                    pass
-                else:
-                    if colors.shape in ((len(faces), 3), (len(faces), 4)):
-                        face_colors = np.concatenate((colors, colors))
-
         # (m, 3) int of triangle faces that references self.vertices
         self.faces = faces
+
+        # every quad is now two triangles in stacked blocks
+        if (
+            face_colors is not None
+            and np.shape(faces)[1:] == (4,)
+            and 0 < len(face_colors) == len(faces)
+            and np.ndim(face_colors[0]) == 1
+        ):
+            face_colors = [*face_colors, *face_colors]
 
         # store per-face and per-vertex attributes which will
         # be updated when an update_faces call is made

@@ -69,6 +69,10 @@ def test_quad_face_colors():
     assert g.np.array_equal(g.np.bincount(source), [2, 2])
     assert g.np.array_equal(mesh.visual.face_colors, colors[source])
 
+    # There may not be any quads at all.
+    empty = g.np.zeros((0, 4), dtype=g.np.int64)
+    assert len(g.Trimesh(vertices, empty, face_colors=empty).faces) == 0
+
     # Colors supplied per triangle should pass through unchanged.
     per_triangle = g.np.arange(16, dtype=g.np.uint8).reshape((4, 4))
     mesh = g.Trimesh(vertices, faces, face_colors=per_triangle)
