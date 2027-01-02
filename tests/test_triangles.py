@@ -29,12 +29,13 @@ class TrianglesTest(g.unittest.TestCase):
         # points_to_barycentric should work in 2D and 3D
         tri = g.np.array([[[0, 0], [1, 0], [0, 1]]], dtype=g.np.float64)
         points = g.np.array([[0.25, 0.25]])
-        b = points_to_barycentric(tri, points)
-        assert ((b > 0) & (b < 1.0)).all()
+        for method in ["cross", "cramer"]:
+            b = points_to_barycentric(tri, points, method=method)
+            assert ((b > 0) & (b < 1.0)).all()
 
-        r = barycentric_to_points(tri, b)
+            r = barycentric_to_points(tri, b)
 
-        assert g.np.allclose(r, points)
+            assert g.np.allclose(r, points)
 
     def test_closest(self):
         closest = g.trimesh.triangles.closest_point(
