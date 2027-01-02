@@ -247,7 +247,11 @@ def load_3MF(file_obj, postprocess=True, **kwargs):
     # build items are the only things that exist according to 3MF
     # so we accomplish that by linking them to the base frame
     # if partnumbers are None, the key will be an int
+    counts = {}
     for gid, tf, partnumber in build_items:
+        # copies of an object can share a partnumber but edge keys are unique
+        if partnumber is not None and g.has_edge("world", gid, key=partnumber):
+            partnumber = unique_name(partnumber, g["world"][gid], counts)
         g.add_edge("world", gid, key=partnumber, matrix=tf)
     # components are instances which need to be linked to base
     # frame by a build_item
@@ -372,6 +376,18 @@ def export_3MF(mesh, batch_size=4096, compression=zipfile.ZIP_DEFLATED, compress
     geometry = mesh.geometry
     graph = mesh.graph.to_networkx()
     base_frame = mesh.graph.base_frame
+    graph.add_node(base_frame)
+
+    # only export nodes with geometry on or below them as cameras,
+    # lights and empty frames have no object for an item to reference
+    has_geometry = set(mesh.graph.nodes_geometry)
+    # children come first as an object has to be defined before it is referenced
+    nodes = []
+    for node in nx.dfs_postorder_nodes(graph, base_frame):
+        if node in has_geometry or not has_geometry.isdisjoint(graph[node]):
+            has_geometry.add(node)
+            nodes.append(node)
+    graph.remove_nodes_from(set(graph).difference(nodes, [base_frame]))
 
     # xml namespaces
     model_nsmap = {
@@ -459,8 +475,8 @@ def export_3MF(mesh, batch_size=4096, compression=zipfile.ZIP_DEFLATED, compress
                                         )
 
                     # stream components
-                    for node in graph.nodes:
-                        if node == base_frame or node.startswith("camera"):
+                    for node in nodes:
+                        if node == base_frame:
                             continue
                         if len(graph[node]) == 0:
                             continue
@@ -501,9 +517,12 @@ def export_3MF(mesh, batch_size=4096, compression=zipfile.ZIP_DEFLATED, compress
 
                 # stream build (objects on base_frame)
                 with xf.element("build", {"p:UUID": str(uuid.uuid4())}):
+                    # geometry on the base frame itself has no transform
+                    root = mesh.graph.transforms.node_data.get(base_frame, {})
+                    name = root.get("geometry")
+                    if name is not None:
+                        xf.write(etree.Element("item", {"objectid": model_ids[name]}))
                     for node, data in graph[base_frame].items():
-                        if node.startswith("camera"):
-                            continue
                         transform = " ".join(
                             str(i) for i in np.array(data["matrix"])[:3, :4].T.flatten()
                         )
