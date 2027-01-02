@@ -83,7 +83,7 @@ Trimesh has a lot of soft-required upstream packages, and we try to make sure th
 |`pyinstrument`| A sampling based profiler for performance tweaking. | | `test`|
 |`vhacdx`| A binding for VHACD which provides convex decompositions | | `easy`|
 |`embreex`| Bindings to Intel's Embree engine for fast ray/mesh intersection queries. | | `easy`|
-|`manifold3d`| A binding for the Manifold mesh boolean engine | | `recommend`|
+|`manifold3d`| A binding for the Manifold mesh boolean engine | | `easy`|
 |`cascadio`| A binding for OpenCASCADE enabling `.STEP` loading | | `recommend`|
 
 ## Adding A Dependency
