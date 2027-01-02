@@ -14,7 +14,8 @@ def voxelize_subdivide(
 ) -> base.VoxelGrid:
     """
     Voxelize a surface by subdividing a mesh until every edge is
-    shorter than: (pitch / edge_factor)
+    shorter than: (pitch / edge_factor) or its face can't hit
+    any more voxels.
 
     Parameters
     -----------
@@ -39,10 +40,22 @@ def voxelize_subdivide(
         ).max()
         max_iter = max(int(np.ceil(np.log2(longest_edge / max_edge))), 0)
 
-    # get the same mesh sudivided so every edge is shorter
-    # than a factor of our pitch
-    v, _f, _idx = remesh.subdivide_to_size(
-        mesh.vertices, mesh.faces, max_edge=max_edge, max_iter=max_iter, return_index=True
+    def unresolved(vertices, faces):
+        # A midpoint never leaves the range of voxels spanned by its face. If that
+        # is one voxel or two neighbors the corners already hit all of them, so
+        # subdividing the face again can't add a voxel.
+        hit = np.round(vertices[faces] / pitch)
+        # negated so faces with a NaN vertex are kept
+        return ~(np.ptp(hit, axis=1).sum(axis=1) <= 1)
+
+    # subdivide until every edge is shorter than a factor of our
+    # pitch, except in faces which can't hit another voxel
+    v, _f = remesh.subdivide_to_size(
+        mesh.vertices,
+        mesh.faces,
+        max_edge=max_edge,
+        max_iter=max_iter,
+        face_filter=unresolved,
     )
 
     # convert the vertices to their voxel grid position

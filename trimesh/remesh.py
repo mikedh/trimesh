@@ -114,7 +114,9 @@ def subdivide(
     return new_vertices, new_faces
 
 
-def subdivide_to_size(vertices, faces, max_edge, max_iter=10, return_index=False):
+def subdivide_to_size(
+    vertices, faces, max_edge, max_iter=10, return_index=False, face_filter=None
+):
     """
     Subdivide a mesh until every edge is shorter than a
     specified length.
@@ -136,6 +138,10 @@ def subdivide_to_size(vertices, faces, max_edge, max_iter=10, return_index=False
       The maximum number of times to run subdivision
     return_index : bool
       If True, return index of original face for new faces
+    face_filter : None or callable
+      Called with `(vertices, faces)` before each subdivision and
+      returns a `(len(faces),)` bool mask. Faces which are False
+      are dropped from the result but their vertices are kept.
 
     Returns
     ------------
@@ -154,6 +160,11 @@ def subdivide_to_size(vertices, faces, max_edge, max_iter=10, return_index=False
     index = np.arange(len(faces))
 
     for i in range(max_iter + 1):
+        # drop faces the caller has no more use for
+        if face_filter is not None:
+            mask = face_filter(vertices, faces)
+            faces, index = faces[mask], index[mask]
+
         # the unique edges of the current mesh and the length of each
         edges = np.sort(faces_to_edges(faces), axis=1)
         unique, inverse = grouping.unique_rows(edges)
