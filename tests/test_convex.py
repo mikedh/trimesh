@@ -75,6 +75,23 @@ class ConvexTest(g.unittest.TestCase):
                     "mesh %s reported non-convex convex hull!", mesh.source.file_name
                 )
 
+    def test_nearly_coplanar(self):
+        # A nearly flat side can fold back on itself after QbB scaling.
+        points = g.np.array(
+            [
+                [0, 0, 0],
+                [0, 1, 1],
+                [0, 0, -12],
+                [-1.5e-13, -4, -53],
+                [-1.25e-13, -4, -54],
+                [8, -5, 0],
+                [0, -5, -6],
+            ]
+        )
+        hull = g.trimesh.convex.convex_hull(points)
+        outward = hull.triangles_center - hull.center_mass
+        assert (g.trimesh.util.diagonal_dot(hull.face_normals, outward) > 0).all()
+
     def test_primitives(self):
         for prim in [
             g.trimesh.primitives.Sphere(),
