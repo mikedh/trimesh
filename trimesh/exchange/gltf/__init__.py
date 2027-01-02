@@ -250,15 +250,18 @@ def export_glb(
     # make sure we didn't screw it up
     assert (len(content) % 4) == 0
 
+    # the total length including the header and both chunks in bytes
+    length = len(content) + len(buffer_data) + 28
+    if length > np.iinfo(np.uint32).max:
+        raise ValueError("GLB files can't be over 4 GiB, export as `gltf` instead")
+
     # the initial header of the file
     header = _byte_pad(
         np.array(
             [
                 _magic["gltf"],  # magic, turns into glTF
                 2,  # GLTF version
-                # length is the total length of the Binary glTF
-                # including Header and all Chunks, in bytes.
-                len(content) + len(buffer_data) + 28,
+                length,
                 # contentLength is the length, in bytes,
                 # of the glTF content (JSON)
                 len(content),
@@ -1686,11 +1689,9 @@ def _read_buffers(
                         kwargs["vertex_attributes"] = custom
                 elif mode == _GL_POINTS:
                     # PointCloud stores points directly, so expand indexed attributes.
-                    points = (
-                        access[p["indices"]].reshape(-1)
-                        if "indices" in p
-                        else slice(None)
-                    )
+                    points = slice(None)
+                    if "indices" in p:
+                        points = access[p["indices"]].reshape(-1)
                     kwargs["vertices"] = access[attr["POSITION"]][points]
                     visuals = None
                     if "COLOR_0" in attr:
