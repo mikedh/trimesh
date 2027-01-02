@@ -817,27 +817,14 @@ def pack(
 
     from ..path import packing
 
-    values = linear = None
-
     def multiply_factor(img, factor, mode):
         """
         Multiply an image by a factor.
         """
-        nonlocal values, linear
         if factor is None:
             return img.convert(mode)
         if mode == "RGBA":
-            # Base color factors are uint8. Scale RGB in linear space, not sRGB.
-            img = img.convert(mode)
-            if factor.min() == 255:
-                return img
-            if linear is None:
-                values = np.arange(256, dtype=np.uint8)
-                linear = color.srgb_to_linear(values)
-            scale = color.to_float(factor).reshape(4)
-            rgb = color.linear_to_srgb(linear * scale[:3, None])
-            lut = np.vstack((rgb * 255, values * scale[3]))
-            return img.point(lut.round().astype(np.uint8).tobytes())
+            return color.multiply_srgb(img, factor)
         img = (
             (np.array(img.convert(mode), dtype=np.float64) * factor)
             .round()
@@ -1026,6 +1013,8 @@ def pack(
 
     assert set(np.concatenate(mat_idx).ravel()) == set(range(len(uvs)))
     assert len(uvs) == len(materials)
+    # meshes without a material get a default one
+    materials = [m or empty_material() for m in materials]
     use_pbr = any(isinstance(m, PBRMaterial) for m in materials)
 
     # in some cases, the fused scene results in huge trimsheets

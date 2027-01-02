@@ -1063,6 +1063,30 @@ def interpolate(
     return rgba
 
 
+def multiply_srgb(image, factor: ArrayLike):
+    """
+    Multiply an sRGB image by a linear color, as glTF does for `baseColorFactor`.
+
+    Parameters
+    ----------
+    image : PIL.Image
+      Image with RGB in sRGB space.
+    factor : (4,) float or uint8
+      RGBA color in linear space.
+
+    Returns
+    ----------
+    multiplied : PIL.Image
+      RGBA image with RGB in sRGB space.
+    """
+    factor = to_float(to_rgba(factor))
+    # calculate the result for every possible value and look them up
+    values = np.linspace(0.0, 1.0, 256).reshape((-1, 1))
+    rgb = linear_to_srgb(srgb_to_linear(values) * factor[:3])
+    table = np.hstack((rgb, values * factor[3])) * 255
+    return image.convert("RGBA").point(table.T.ravel().round().astype(int).tolist())
+
+
 def uv_to_color(uv, image) -> NDArray[np.uint8] | None:
     """
     Get the color in a texture image.
