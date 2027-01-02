@@ -572,7 +572,7 @@ class VertexColor(Visuals):
         concate : VertexColor
           Object with both colors
         """
-        return VertexColor(colors=np.vstack(self.vertex_colors, other.vertex_colors))
+        return VertexColor(colors=np.vstack((self.vertex_colors, other.vertex_colors)))
 
     def __hash__(self):
         return self._colors.__hash__()
